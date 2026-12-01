@@ -1,0 +1,11 @@
+78098b89c88a74ebe8c20117b8754620
+::res://::1796107498
+butterfly.gd::GDScript::631894926072237994::1796106976::0::1::::<>Node2D<><>0<>0<><>::
+face.gd::GDScript::3654846638406386285::1796106977::0::1::::<>Node2D<><>0<>0<><>::
+main.tscn::PackedScene::-1::1796106013::0::1::::<><><>0<>0<><>::res://pet.gd
+pet.gd::GDScript::4865018002410719124::1796106977::0::1::::<>Node3D<><>0<>0<><>::
+pet_robot.glb::PackedScene::8313133551008427385::1796106264::1796106336::1::::<><><>0<>0<>0e78feeae705ca20a80b7ead39845e12<>res://.godot/imported/pet_robot.glb-3c61c1e6dfee499857721897d1247dd3.scn::uid://ejjtg1x3f13o::::res://pet_robot_preview_eyes.png
+pet_robot_preview_eyes.png::CompressedTexture2D::299915513745434102::1796106058::1796106335::1::::<><><>0<>0<>30e314834ed9a793cd5615b0b76136c8<>res://.godot/imported/pet_robot_preview_eyes.png-e048030f2e1c3cc40257411c3f03f634.s3tc.ctex::
+virtual pet.blend::PackedScene::1712713930760767916::1796103979::1796106059::1::::<><><>0<>0<>65650176054388cd77a394f3bea6d61f<>res://.godot/imported/virtual pet.blend-a92de6189398e771a61b267318cdfd86.scn::
+::res://textures/::1796106079
+preview_eyes.png::CompressedTexture2D::1272157901502867041::1796106059::1796106079::1::::<><><>0<>0<>a06540e82f5f349ab6ec776db182d62a<>res://.godot/imported/preview_eyes.png-c1da538fadb1035e1e3faf2ca0996fc2.ctex::

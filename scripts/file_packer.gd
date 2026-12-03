@@ -25,7 +25,7 @@ var from_rot := Vector3.ZERO
 var last_pos := Vector3.ZERO   # where the laptop was last frame while following
 var last_rot := Vector3.ZERO
 
-const LAPTOP_SCENE := "res://laptop.blend"   # your laptop from Blender (falls back to a simple box laptop)
+const LAPTOP_SCENE := "res://assets/models/laptop.blend"   # your laptop from Blender (falls back to a simple box laptop)
 const LAPTOP_WIDTH := 0.68
 const LAPTOP_Z := 0.90                       # where the laptop sits in front of him
 

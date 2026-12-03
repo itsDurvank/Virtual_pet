@@ -2,20 +2,17 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://ejjtg1x3f13o"
-path.s3tc="res://.godot/imported/pet_robot_preview_eyes.png-e048030f2e1c3cc40257411c3f03f634.s3tc.ctex"
+uid="uid://c47ucox83b5gt"
+path.s3tc="res://.godot/imported/iron_suit_Image_0.png-c0e087744afe4aee950ade84109802d3.s3tc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
 }
-generator_parameters={
-"md5": "6c9c604fc9a01f3cf1848f888692b05f"
-}
 
 [deps]
 
-source_file="res://pet_robot_preview_eyes.png"
-dest_files=["res://.godot/imported/pet_robot_preview_eyes.png-e048030f2e1c3cc40257411c3f03f634.s3tc.ctex"]
+source_file="res://assets/models/iron_suit_Image_0.png"
+dest_files=["res://.godot/imported/iron_suit_Image_0.png-c0e087744afe4aee950ade84109802d3.s3tc.ctex"]
 
 [params]
 

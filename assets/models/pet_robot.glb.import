@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://dqo7dh3yd23ht"
-path="res://.godot/imported/pet_robot.glb-3c61c1e6dfee499857721897d1247dd3.scn"
+uid="uid://dr7t377lxv2jr"
+path="res://.godot/imported/pet_robot.glb-19a237348197cc4ad24e6ca1441c4a2d.scn"
 
 [deps]
 
-source_file="res://pet_robot.glb"
-dest_files=["res://.godot/imported/pet_robot.glb-3c61c1e6dfee499857721897d1247dd3.scn"]
+source_file="res://assets/models/pet_robot.glb"
+dest_files=["res://.godot/imported/pet_robot.glb-19a237348197cc4ad24e6ca1441c4a2d.scn"]
 
 [params]
 

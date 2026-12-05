@@ -1,7 +1,7 @@
 extends RefCounted
 # Windows-only helper that spawns a hidden PowerShell/C# listener to detect active video windows with audio.
 
-const VIDEO_PEAK_MIN := 0.004
+const VIDEO_PEAK_MIN := 0.01
 const VIDEO_HOLD := 3.0
 const VIDEO_TITLES := "YouTube(?! Music)|Netflix|Prime Video|Hotstar|JioCinema|Disney[+]|Twitch|Vimeo|Crunchyroll|SonyLIV|ZEE5|MX Player|Dailymotion|Hulu|HBO Max|Apple TV|Peacock|Paramount[+]|Bilibili|Rumble|Facebook Watch|Instagram|TikTok|Tubi|Pluto TV"
 const VIDEO_BROWSERS := "^(chrome|msedge|firefox|brave|opera|opera_gpu|vivaldi|iexplore|arc)$"
@@ -146,12 +146,13 @@ $procRe = '__PROCS__'
 $skipRe = '__SKIP__'
 while ($true) {
     if (-not (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue)) { exit }
-    $pk = -1.0
+    $samples = @()
     for ($i = 0; $i -lt 8; $i++) {
-        $p = [VW]::Peak()
-        if ($p -gt $pk) { $pk = $p }
+        $samples += [VW]::Peak()
         Start-Sleep -Milliseconds 110
     }
+    $sorted = $samples | Sort-Object
+    $pk = $sorted[3]  # median ignores short UI/SFX blips; only sustained audio triggers
     try { [IO.File]::WriteAllText($OutFile + '.dev', [VW]::Devs) } catch { }
     if ($pk -lt 0) { try { [IO.File]::WriteAllText($OutFile + '.peakerr', [VW]::Err) } catch { } }
     $line = [VW]::Scan($titleRe, $browserRe, $procRe, $skipRe)

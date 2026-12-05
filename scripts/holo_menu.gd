@@ -43,52 +43,60 @@ class HoloBeamFX extends Control:
 	var open_amt := 0.0
 	var time_s := 0.0
 	var bag_screen := Vector2(160.0, 392.0)
+	var panel_rect := Rect2(14.0, 14.0, 260.0, 300.0)
 
 	func _draw() -> void:
 		if open_amt <= 0.01:
 			return
 		var a := clampf(open_amt, 0.0, 1.0)
 		var sc := size.y / float(WIN_H)
-		var panel_bot := 325.0 * sc
-		var top_y := lerpf(bag_screen.y - 8.0, panel_bot - 4.0, a)
-		var half_top := lerpf(16.0, float(PANEL_W) * sc * 0.43, a)
-		var half_bot := 14.0
+		var bx := bag_screen.x
+		var by := bag_screen.y
+		var top_y := panel_rect.position.y + panel_rect.size.y - 4.0 * sc
+		var top_cx := panel_rect.position.x + panel_rect.size.x * 0.5
+		var top_hw := maxf(panel_rect.size.x * 0.44, 18.0)
+		var sway := sin(time_s * 2.2) * 3.5 * sc
 
-		# Outer soft hologram triangle cone from bag emitter up to the bottom of the menu
-		var pts_outer := PackedVector2Array([
-			Vector2(bag_screen.x - half_bot, bag_screen.y),
-			Vector2(bag_screen.x + half_bot, bag_screen.y),
-			Vector2(bag_screen.x + half_top, top_y),
-			Vector2(bag_screen.x - half_top, top_y),
-		])
-		var col_bot := Color(0.20, 0.94, 1.0, 0.52 * a)
-		var col_top := Color(0.12, 0.78, 1.0, 0.12 * a)
-		draw_polygon(pts_outer, PackedColorArray([col_bot, col_bot, col_top, col_top]))
+		# Layered soft-edged volumetric beam fans (no hard triangle borders)
+		var layers := [
+			[18.0 * sc, top_hw * 1.04, 0.18, 0.04],
+			[11.0 * sc, top_hw * 0.84, 0.28, 0.08],
+			[5.5 * sc,  top_hw * 0.48, 0.44, 0.14],
+		]
+		for l in layers:
+			var hb: float = l[0]
+			var ht: float = l[1]
+			var ab: float = l[2]
+			var at: float = l[3]
+			var cb := Color(0.22, 0.94, 1.0, ab * a)
+			var ct := Color(0.18, 0.86, 1.0, at * a)
+			var pts := PackedVector2Array([
+				Vector2(bx - hb, by),
+				Vector2(bx + hb, by),
+				Vector2(top_cx + ht + sway * 0.4, top_y),
+				Vector2(top_cx - ht + sway * 0.4, top_y),
+			])
+			draw_polygon(pts, PackedColorArray([cb, cb, ct, ct]))
 
-		# Inner bright emitter core
-		var pts_inner := PackedVector2Array([
-			Vector2(bag_screen.x - 7.0, bag_screen.y),
-			Vector2(bag_screen.x + 7.0, bag_screen.y),
-			Vector2(bag_screen.x + half_top * 0.52, top_y),
-			Vector2(bag_screen.x - half_top * 0.52, top_y),
-		])
-		var c_in_bot := Color(0.65, 0.99, 1.0, 0.68 * a)
-		var c_in_top := Color(0.25, 0.88, 1.0, 0.16 * a)
-		draw_polygon(pts_inner, PackedColorArray([c_in_bot, c_in_bot, c_in_top, c_in_top]))
+		# Fluid swaying vertical energy ribbons from bag emitter up to menu base
+		for r in 4:
+			var frac := -0.6 + float(r) * 0.4
+			var r_wave := sin(time_s * 2.8 + float(r) * 1.4) * 5.0 * sc
+			var p0 := Vector2(bx + frac * 10.0 * sc, by - 2.0 * sc)
+			var p1 := Vector2(top_cx + frac * top_hw * 0.85 + r_wave, top_y + 2.0 * sc)
+			draw_line(p0, p1, Color(0.55, 0.98, 1.0, 0.18 * a), 2.0 * sc, true)
 
-		# Glowing edge rays framing the projection triangle
-		draw_line(Vector2(bag_screen.x - half_bot, bag_screen.y), Vector2(bag_screen.x - half_top, top_y), Color(0.45, 0.96, 1.0, 0.40 * a), 1.5)
-		draw_line(Vector2(bag_screen.x + half_bot, bag_screen.y), Vector2(bag_screen.x + half_top, top_y), Color(0.45, 0.96, 1.0, 0.40 * a), 1.5)
-
-		# Subtle rising holographic scanlines inside the triangle
-		var span := bag_screen.y - top_y
-		if span > 16.0:
-			for i in 5:
-				var p := fmod(time_s * 0.75 + float(i) / 5.0, 1.0)
-				var y := lerpf(bag_screen.y - 4.0, top_y + 4.0, p)
-				var hw := lerpf(half_bot, half_top * 0.92, p)
-				var la := sin(p * PI) * 0.35 * a
-				draw_line(Vector2(bag_screen.x - hw, y), Vector2(bag_screen.x + hw, y), Color(0.55, 0.98, 1.0, la), 1.5)
+		# Rising holographic waves + floating motes
+		if by - top_y > 14.0:
+			for i in 4:
+				var p := fmod(time_s * 0.65 + float(i) / 4.0, 1.0)
+				var y := lerpf(by - 4.0 * sc, top_y + 2.0 * sc, p)
+				var cx := lerpf(bx, top_cx, p) + sin(time_s * 2.5 + p * 4.0) * 2.5 * sc
+				var hw := lerpf(10.0 * sc, top_hw * 0.88, p)
+				var la := sin(p * PI) * 0.28 * a
+				draw_line(Vector2(cx - hw, y), Vector2(cx + hw, y), Color(0.60, 0.99, 1.0, la), 1.5 * sc, true)
+				var mx := lerpf(bx, top_cx + sin(float(i) * 2.3 + time_s * 1.8) * top_hw * 0.65, p)
+				draw_circle(Vector2(mx, y), 1.8 * sc, Color(0.75, 1.0, 1.0, sin(p * PI) * 0.65 * a))
 
 
 func setup(p_scale: float = 1.0) -> void:
@@ -229,10 +237,10 @@ func _process(delta: float) -> void:
 				flap_hinge.rotation.x = lerpf(0.0, 1.65, clampf(overshoot, 0.0, 1.15))
 			var ui_p := smoothstep(0.15, 1.0, p)
 			beam_fx.open_amt = ui_p
-			beam_fx.queue_redraw()
 			panel.modulate.a = ui_p
 			panel.scale = Vector2(lerpf(0.82, 1.0, ui_p), lerpf(0.12, 1.0, ui_p))
 			_update_bag_bob()
+			_sync_beam_fx()
 			if p >= 1.0:
 				if flap_hinge:
 					flap_hinge.rotation.x = 1.65
@@ -245,7 +253,7 @@ func _process(delta: float) -> void:
 
 		"idle":
 			_update_bag_bob()
-			beam_fx.queue_redraw()
+			_sync_beam_fx()
 
 		"close":
 			t += delta
@@ -255,9 +263,9 @@ func _process(delta: float) -> void:
 			if flap_hinge:
 				flap_hinge.rotation.x = lerpf(1.65, 0.0, minf(1.0, p * 1.8))
 			beam_fx.open_amt = ui_inv
-			beam_fx.queue_redraw()
 			panel.modulate.a = ui_inv
 			panel.scale = Vector2(lerpf(0.85, 1.0, ui_inv), lerpf(0.15, 1.0, ui_inv))
+			_sync_beam_fx()
 			var arc_pos := _hover_pos_3d().lerp(throw_start_3d, ease_p)
 			arc_pos.y += sin(p * PI) * 0.35
 			bag_pivot.position = arc_pos
@@ -283,6 +291,16 @@ func _update_bag_bob() -> void:
 		float(-side) * 0.24 + cos(hover_t * 1.3) * 0.07,
 		sin(hover_t * 2.1) * 0.03
 	)
+
+
+func _sync_beam_fx() -> void:
+	if cam and bag_pivot:
+		var emitter_w: Vector3 = flap_hinge.global_position if flap_hinge else (bag_pivot.global_transform * Vector3(0.0, 0.54, 0.0))
+		beam_fx.bag_screen = cam.unproject_position(emitter_w)
+	if panel:
+		var p_tl := panel.position + panel.pivot_offset * (Vector2.ONE - panel.scale)
+		beam_fx.panel_rect = Rect2(p_tl, panel.size * panel.scale)
+	beam_fx.queue_redraw()
 
 
 func _start_pos_3d() -> Vector3:

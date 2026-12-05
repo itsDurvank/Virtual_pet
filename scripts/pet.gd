@@ -82,7 +82,7 @@ const WATCH_SWITCH_MIN := 600.0  # 10 minutes minimum before switching between s
 const WATCH_SWITCH_MAX := 900.0  # 15 minutes maximum before switching between standing and sitting while watching
 const WATCH_TURN := 0.95         # most he turns his face left / right towards the video (radians, about 55 degrees)
 const WATCH_LOOK_UP := 0.5       # most he tips his face up / down towards the video (radians). Flip the sign if he looks the wrong way
-const VIDEO_PEAK_MIN := 0.004    # how loud the sound must be (0..1) to count as "a video is playing"
+const VIDEO_PEAK_MIN := 0.01     # how loud sustained sound must be (0..1) to count as "a video is playing"
 const VIDEO_HOLD := 3.0          # seconds a "video + sound" reading stays valid (quiet scenes, a half-written file)
 const WATCH_BACK_MIN := 0.5      # rear 3/4 view while watching: how far round from straight-behind he is (radians) when the video is straight above him
 const WATCH_BACK_MAX := 1.1      # ...and when the video is far off to one side
@@ -249,6 +249,7 @@ var caught := false
 var pokes := 0
 var poke_decay := 0.0
 var sulk := 0.0
+var sulk_forgive := false
 var neglect := 0.0         # seconds without attention (pets, clicks, cookies)
 var fall_reason := ""      # "hungry" / "tired": why he let go of the edge
 var mad_mode := ""         # "" (not angry), "stand" or "corner"
@@ -469,7 +470,64 @@ func make_bubble() -> void:
 	bubble.add_theme_color_override("font_color", Color(0.15, 0.12, 0.12))
 	bubble.add_theme_font_size_override("font_size", 18)
 	bubble.visible = false
+	bubble.draw.connect(_draw_sleep_led)
 	bubble_holder.add_child(bubble)
+
+func _draw_sleep_led() -> void:
+	if state != "asleep" or bubble.text != "z z z":
+		return
+	var w := bubble.size.x
+	var h := bubble.size.y
+	if w < 12.0 or h < 12.0:
+		return
+	var pad := 0.5
+	var r := maxf(minf(15.5, minf(w, h) * 0.5 - pad), 2.0)
+	var pts := PackedVector2Array([Vector2(w * 0.5, pad)])
+	var corners := [
+		[Vector2(w - pad - r, pad + r), -PI * 0.5],
+		[Vector2(w - pad - r, h - pad - r), 0.0],
+		[Vector2(pad + r, h - pad - r), PI * 0.5],
+		[Vector2(pad + r, pad + r), PI],
+	]
+	for c in corners:
+		var ctr: Vector2 = c[0]
+		var a0: float = c[1]
+		for si in 9:
+			var ang := a0 + (PI * 0.5) * float(si) / 8.0
+			pts.append(ctr + Vector2(cos(ang), sin(ang)) * r)
+	pts.append(Vector2(w * 0.5, pad))
+
+	var led_col := Color(0.15, 0.95, 1.0)
+	if energy < 25.0:
+		led_col = Color(1.0, 0.58, 0.12)
+	elif energy >= 85.0:
+		led_col = Color(0.20, 1.0, 0.55)
+
+	# Dark recessed bezel track so both lit and unlit halves read clearly against the cream pill
+	bubble.draw_polyline(pts, Color(0.08, 0.10, 0.14, 0.82), 4.5, true)
+	bubble.draw_polyline(pts, Color(led_col.r, led_col.g, led_col.b, 0.25), 2.2, true)
+	var frac := clampf(energy / 100.0, 0.0, 1.0)
+	if frac <= 0.005:
+		return
+	var total := 0.0
+	for i in pts.size() - 1:
+		total += pts[i].distance_to(pts[i + 1])
+	var rem := total * frac
+	var lit := PackedVector2Array([pts[0]])
+	for i in pts.size() - 1:
+		var seg := pts[i].distance_to(pts[i + 1])
+		if rem >= seg:
+			lit.append(pts[i + 1])
+			rem -= seg
+		else:
+			lit.append(pts[i].lerp(pts[i + 1], rem / maxf(seg, 0.001)))
+			break
+	if lit.size() >= 2:
+		var pulse := 0.85 + 0.15 * sin(float(Time.get_ticks_msec()) * 0.004)
+		bubble.draw_polyline(lit, Color(led_col.r, led_col.g, led_col.b, 0.24 * pulse), 9.0, true)
+		bubble.draw_polyline(lit, Color(led_col.r, led_col.g, led_col.b, 0.52 * pulse), 5.2, true)
+		bubble.draw_polyline(lit, Color.WHITE.lerp(led_col, 0.55), 2.4, true)
+		bubble.draw_circle(lit[lit.size() - 1], 2.8, Color.WHITE)
 
 func say(text: String, force := false) -> void:
 	if quiet_mode and not force:
@@ -735,6 +793,8 @@ func eat(thanks := false) -> void:
 
 # right-click -> Feed him. Any food can win him over when he is angry.
 func feed(kind: String) -> void:
+	if _sulk_lock():
+		return
 	if try_appease("cookie" if kind == "cookie" else "food"):
 		return
 	neglect = 0.0
@@ -961,9 +1021,7 @@ func status() -> void:
 		mood = "sad"
 	if low_e:   # low energy shows in his eyes
 		mood = "exhausted" if energy < SLEEP_AT else "tired"
-	lines.append("food %d%%" % int(hunger))
-	lines.append("joy %d%%" % int(happy))
-	lines.append("energy %d%%" % int(energy))
+	lines.append("JOY : %d%% | Energy : %d%% | Food : %d%%" % [int(happy), int(energy), int(hunger)])
 	if pomo_phase != "off":
 		lines.append("%s: %d min left" % ["focus" if pomo_phase == "work" else "break", int(ceil(pomo_left / 60.0))])
 	if state == "asleep":   # woken up: gets up sleepy from bed, stretches, then slowly answers
@@ -1379,6 +1437,8 @@ func place_bubble() -> void:
 			y = 340.0   # hanging from the top: the bubble goes below him, where it is on screen
 	bubble_holder.size = Vector2(x1 - x0, 44.0)
 	bubble_holder.position = Vector2(x0, y) * s
+	if state == "asleep" and bubble.visible:
+		bubble.queue_redraw()
 
 # hide, slide in from a screen edge, look around, then jump out: BOO!
 func peek(low: Vector2, high: Vector2) -> void:
@@ -1557,26 +1617,42 @@ func weather() -> void:
 
 # ------------------------------------------------------------ clicks, files, right-click menu
 # clicking on him: stroke... tickle... "stop it!"... and after too many he sulks
+func _sulk_lock() -> bool:
+	if sulk <= 0.0:
+		return false
+	pokes = 0   # clicks while he sulks must not stack up into a second sulk
+	sentence_lock = 1.0
+	perform("idle", "angry", "hmph.", maxf(sulk, 1.5))
+	fx("slump")
+	return true
+
 func poke() -> void:
 	if wake_lock > 0.0:   # still waking up: clicks do nothing
 		return
 	pokes += 1
 	poke_decay = 5.0
-	if sulk > 0.0:
-		pokes = 0   # clicks while he sulks must not stack up into a second sulk
-		sentence_lock = 1.0
-		perform("idle", "angry", "hmph.", 1.5)
-		fx("slump")
+	if _sulk_lock():
+		return
+	elif sulk_forgive:
+		sulk_forgive = false
+		pokes = 0
+		perform("petted", "love", "ok... i forgive you!")
+		cues = [[1.6, "happy", ""]]
+		fx("love")
+		bump(0.0, 15.0, 0.0)
 	elif pokes >= 10:
 		pokes = 0
-		sulk = 5.0   # how many seconds he sulks
+		sulk = 7.0   # how many seconds he sulks
+		sulk_forgive = true
 		sentence_lock = 3.4   # he gets to finish his sentence, nobody can interrupt it
-		perform("idle", "angry", "hmph!", 5.0)
+		perform("idle", "angry", "hmph!", 7.5)
 		cues = [[1.2, "angry", "I won't talk to you now."], [2.2, "sad", "..."]]
 		fx("slump")
 		bump(0.0, -8.0, 0.0)
 	elif pokes == 6:
-		tickle("Hey! enough!", "")
+		tickle("Stop it, it tickles!", "")
+	elif pokes == 7:
+		shake_no("angry", "Hey! enough!")
 	elif pokes == 8:
 		tickle("NOOO! Not anymore", "")
 	elif pokes == 9:
@@ -1596,6 +1672,8 @@ func on_click() -> void:
 # drop file(s) on him: he eats them, offers zip/rar/tar, pulls out his laptop, sits & types, and exports!
 func on_files_dropped(files: PackedStringArray) -> void:
 	if files.is_empty() or wake_lock > 0.0 or state in ["drag", "fall", "dizzy", "mad", "asleep"]:
+		return
+	if _sulk_lock():
 		return
 	if try_appease("cookie"):   # angry: a "snack" can win him over
 		return
@@ -1622,6 +1700,10 @@ func make_menu() -> void:
 	holo_menu.item_selected.connect(on_menu)
 
 func open_menu() -> void:
+	if _sulk_lock():
+		return
+	if bag_throw_t >= 0.0 or not (holo_menu.phase in ["", "idle"]):
+		return
 	if holo_menu.is_open():
 		holo_menu.close_menu()
 		return
@@ -1717,11 +1799,13 @@ func open_menu() -> void:
 
 	# Reach behind back and toss the bag out to the chosen side; handoff happens at t=0.40s
 	if state != "asleep" and anim and skeleton:
-		var clip_name := "bag_throw_left" if throw_side < 0 else "bag_throw_right"
+		var dir_name := "left" if throw_side < 0 else "right"
+		var clip_name := ("bag_throw_hang_%s_%s" % [hang_side, dir_name]) if state == "hang" else ("bag_throw_" + dir_name)
+		var return_clip := clip("hang_" + hang_side) if state == "hang" else clip("idle")
 		if anim.has_animation(clip_name):
 			anim.clear_queue()
 			anim.play(clip_name, 0.08)
-			anim.queue(clip("idle"))
+			anim.queue(return_clip)
 			bag_throw_t = 0.0
 			bag_throw_side = throw_side
 			bag_hand_idx = skeleton.find_bone("hand_R" if throw_side < 0 else "hand_L")
@@ -1885,7 +1969,7 @@ func _input(event: InputEvent) -> void:
 	# Q yawn  W hiccup  E shiver  R nod  T shake no  Y bow  U stretch  I shy  O tickle  P think
 	# A glitch  S faint  D bored  F dollar eyes  G suspicious  H walk  J run away  K pounce
 	# L peek-a-boo  Z ball  X bubbles  C rain  V snow  B hungry  N lonely  M how are you
-	if event is InputEventKey and event.pressed and not event.echo and wake_lock <= 0.0 and state in ["free", "busy", "asleep"]:
+	if event is InputEventKey and event.pressed and not event.echo and wake_lock <= 0.0 and sulk <= 0.0 and state in ["free", "busy", "asleep"]:
 		test_key(event.keycode)
 
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
@@ -1911,6 +1995,9 @@ func _input(event: InputEvent) -> void:
 				return
 			if sentence_lock > 0.0:   # let him finish what he is saying
 				return
+			if sulk > 0.0:
+				poke()
+				return
 			if wake_lock > 0.0:   # still waking up: don't interrupt bed animation
 				return
 			neglect = 0.0
@@ -1928,7 +2015,7 @@ func _input(event: InputEvent) -> void:
 				release()
 
 	# immediate drag as soon as cursor moves >= 4px while left button is held (no 0.18s lag)
-	if event is InputEventMouseMotion and pressing:
+	if event is InputEventMouseMotion and pressing and press_state != "asleep" and wake_lock <= 0.0:
 		var m := DisplayServer.mouse_get_position()
 		if Vector2(m - press_mouse).length() >= 4.0:
 			_start_drag()
@@ -1984,6 +2071,9 @@ func test_key(code: int) -> void:
 		KEY_M: status()
 
 func _start_drag() -> void:
+	if state == "asleep" or wake_lock > 0.0:
+		pressing = false
+		return
 	var was_watching := press_state == "watch"
 	pressing = false
 	set_state("drag")
@@ -2081,7 +2171,7 @@ func _process(delta: float) -> void:
 			_finish_click()
 		else:
 			press_time += delta
-			if Vector2(mouse - press_mouse).length() >= 4.0 or press_time >= DRAG_HOLD_TIME:
+			if press_state != "asleep" and wake_lock <= 0.0 and (Vector2(mouse - press_mouse).length() >= 4.0 or press_time >= DRAG_HOLD_TIME):
 				_start_drag()
 
 	var area := screen_area()
@@ -2573,6 +2663,8 @@ func update_face(delta: float, mouse: Vector2i) -> void:
 
 # random things it does when left alone
 func think_about_it(delta: float) -> void:
+	if sulk > 0.0:
+		return
 	if neglect >= NEGLECT_ANGRY and mad_mode == "":
 		start_mad()
 		return
@@ -2872,6 +2964,43 @@ func make_bag_anims() -> void:
 					a.track_set_interpolation_type(ti, Animation.INTERPOLATION_CUBIC)
 		lib.add_animation(anim_name, a)
 
+		# One-handed bag throw variants while hanging (other hand keeps gripping the edge)
+		for h_side: String in ["left", "right", "top"]:
+			var h_clip := clip("hang_" + h_side)
+			if not anim.has_animation(h_clip):
+				continue
+			var ha: Animation = anim.get_animation(h_clip).duplicate(true)
+			ha.loop_mode = Animation.LOOP_NONE
+			ha.length = 1.15
+			var hp_path := "PetRig/Skeleton3D:" + hand_bone
+			var hang_hand: Vector3 = rest_hand
+			# Hold all non-throwing-hand tracks at their t=0 pose so looping back to hang_* at t=0 has zero snap
+			for ti in ha.get_track_count():
+				var tp := str(ha.track_get_path(ti))
+				var tt := ha.track_get_type(ti)
+				if tp == hp_path and tt == Animation.TYPE_POSITION_3D:
+					hang_hand = ha.position_track_interpolate(ti, 0.0)
+				elif tt in [Animation.TYPE_POSITION_3D, Animation.TYPE_ROTATION_3D, Animation.TYPE_SCALE_3D] and ha.track_get_key_count(ti) > 0:
+					var v0 = ha.track_get_key_value(ti, 0)
+					while ha.track_get_key_count(ti) > 0:
+						ha.track_remove_key(ti, 0)
+					ha.track_insert_key(ti, 0.0, v0)
+					ha.track_insert_key(ti, 1.15, v0)
+			_set_bone_keys(ha, hand_bone, Animation.TYPE_POSITION_3D, [
+				[0.00, hang_hand],
+				[0.14, Vector3(s * 0.98, hang_hand.y - 0.14, -0.22)],
+				[0.26, Vector3(s * 0.72, hang_hand.y - 0.10, -0.74)],
+				[0.38, Vector3(s * 1.15, hang_hand.y + 0.10, 0.12)],
+				[0.48, Vector3(s * 1.20, hang_hand.y + 0.20, 0.26)],
+				[0.70, hang_hand.lerp(Vector3(s * 1.05, hang_hand.y + 0.06, 0.14), 0.45)],
+				[0.92, hang_hand.lerp(Vector3(s * 1.05, hang_hand.y + 0.06, 0.14), 0.12)],
+				[1.15, hang_hand],
+			])
+			for ti in ha.get_track_count():
+				if str(ha.track_get_path(ti)) == hp_path:
+					ha.track_set_interpolation_type(ti, Animation.INTERPOLATION_CUBIC)
+			lib.add_animation("bag_throw_hang_%s_%s" % [h_side, "left" if s < 0.0 else "right"], ha)
+
 
 func make_dance_anims() -> void:
 	var lib := anim.get_animation_library("")
@@ -3157,7 +3286,7 @@ func watch_tick(delta: float) -> void:
 			watch_phase = "watch"
 			watch_t = 0.0
 			anim.clear_queue()
-			anim.play(clip(watch_idle_clip()), 0.25)
+			anim.play(clip(watch_idle_clip()), 0.4)
 			props.start_popcorn(watch_side, watch_sit)
 		return
 	watch_switch_t -= delta
@@ -3209,7 +3338,7 @@ func watch_bite() -> void:
 	watch_phase = "eat"
 	watch_t = 0.0
 	var eat_clip := ("eat_one_R" if watch_side == 1 else "eat_one_L") + ("_sit" if watch_sit else "")
-	watch_eat_len = minf(anim.get_animation(eat_clip).length, 3.0)
+	watch_eat_len = anim.get_animation(eat_clip).length
 	play(eat_clip)
 	anim.queue(clip(watch_idle_clip()))
 	fx("watcheat")

@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://dxvpxo0farrq2"
-path="res://.godot/imported/newarmour.blend-c587c5358a151806197bc2db19436025.scn"
+uid="uid://bmakp8ktfwl42"
+path="res://.godot/imported/headphones.blend-d69caa4e6c671aa9edb3da626bb027c2.scn"
 
 [deps]
 
-source_file="res://newarmour.blend"
-dest_files=["res://.godot/imported/newarmour.blend-c587c5358a151806197bc2db19436025.scn"]
+source_file="res://assets/models/headphones.blend"
+dest_files=["res://.godot/imported/headphones.blend-d69caa4e6c671aa9edb3da626bb027c2.scn"]
 
 [params]
 

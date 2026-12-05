@@ -30,7 +30,7 @@ const SUIT_MODELS := [
 	},
 	{
 		"name": "Purple Armour",
-		"path": "res://purplearmour.blend",
+		"path": "res://assets/models/purplearmour.blend",
 		"core": Color(0.86, 0.72, 1.0),
 		"outer": Color(0.52, 0.30, 1.0),
 		"parts": {
@@ -47,7 +47,7 @@ const SUIT_MODELS := [
 	},
 	{
 		"name": "New Armour",
-		"path": "res://newarmour.blend",
+		"path": "res://assets/models/newarmour.blend",
 		"core": Color(0.75, 0.65, 1.0),
 		"outer": Color(0.35, 0.10, 0.90),
 		"parts": {
@@ -338,6 +338,49 @@ func world_to_px(world_pos: Vector3) -> Vector2:
 		(cam.position.y - world_pos.y) * ppm + float(area.size.y) * 0.5
 	)
 
+func px_to_world(px: Vector2, z_depth := 0.0) -> Vector3:
+	return Vector3(
+		(px.x - float(area.size.x) * 0.5) / maxf(ppm, 1.0) + cam.position.x,
+		cam.position.y - (px.y - float(area.size.y) * 0.5) / maxf(ppm, 1.0),
+		z_depth
+	)
+
+func prep_overlay() -> Rect2:
+	var cam_rect := sync_window() if win else Rect2(-2, -1, 4, 3)
+	if win:
+		win.visible = true
+	if overlay and overlay.kind != "suit":
+		if not parts.is_empty():
+			var def: Dictionary = SUIT_MODELS[suit_idx]
+			overlay.set_suit_colors(def["core"], def["outer"])
+		overlay.start("suit")
+	return cam_rect
+
+func begin_external_suit_in(idx := -1) -> bool:
+	if idx >= 0 and idx < suit_parts.size() and not suit_parts[idx].is_empty():
+		suit_idx = idx
+		parts = suit_parts[suit_idx]
+	if parts.is_empty():
+		return false
+	mask_open = false
+	mask_t = 0.0
+	for part in parts:
+		part["locked"] = false
+		part["has_prev"] = false
+		part["node"].visible = false
+		part["fly"].visible = false
+	prep_overlay()
+	if overlay:
+		var def: Dictionary = SUIT_MODELS[suit_idx]
+		overlay.set_suit_colors(def["core"], def["outer"])
+	return true
+
+func show_locked_suit() -> void:
+	_show_locked_suit()
+
+func part_world_center(role_name: String) -> Vector3:
+	return _part_world_center(role_name)
+
 func screen_corner_world(tag: String, cam_rect: Rect2, z_depth: float) -> Vector3:
 	var pad := 0.55
 	var xl := cam_rect.position.x - pad
@@ -420,6 +463,28 @@ func start_up(idx := -1) -> void:
 		var def: Dictionary = SUIT_MODELS[suit_idx]
 		overlay.set_suit_colors(def["core"], def["outer"])
 		overlay.start("suit")
+
+func unsuit() -> void:
+	if phase == "":
+		return
+	if phase == "hold":
+		mask_open = false
+		mask_t = 0.0
+		phase = "out"
+		t = 0.0
+		for part in parts:
+			part["has_prev"] = false
+			part["node"].visible = false
+			part["fly"].visible = true
+		if win:
+			sync_window()
+			win.visible = true
+		if overlay:
+			overlay.start("suit")
+		return
+	hide()
+	if pet.state == "suit_flight":
+		pet.go_free()
 
 func start_pose() -> void:
 	phase = "pose"
@@ -906,21 +971,31 @@ func update(delta: float) -> void:
 	if overlay and overlay.kind == "suit":
 		overlay.suit_jets.clear()
 		overlay.suit_charges.clear()
+	var done := step_armor_flight(t, phase == "in", cam_rect)
+	if overlay and overlay.kind == "suit":
+		overlay.sync_suit_fx()
+	if done:
+		if phase == "in":
+			start_pose()
+		else:
+			hide()
+
+func step_armor_flight(elapsed: float, is_in: bool, cam_rect: Rect2) -> bool:
 	var done := true
 	for part in parts:
 		var node: MeshInstance3D = part["node"]
 		var fly: MeshInstance3D = part["fly"]
 		var attach: BoneAttachment3D = part["attach"]
 		var p: float
-		if phase == "in":
-			p = clampf((t - float(part["delay"])) / SUIT_FLY, 0.0, 1.0)
+		if is_in:
+			p = clampf((elapsed - float(part["delay"])) / SUIT_FLY, 0.0, 1.0)
 		else:
-			p = 1.0 - clampf((t - float(part["out_delay"])) / SUIT_FLY, 0.0, 1.0)
+			p = 1.0 - clampf((elapsed - float(part["out_delay"])) / SUIT_FLY, 0.0, 1.0)
 
 		var target_xf := attach.global_transform * (part["rest"] as Transform3D)
 		var c_tgt := target_xf * (part["center"] as Vector3)
 
-		if phase == "in" and p >= 1.0:
+		if is_in and p >= 1.0:
 			fly.visible = false
 			node.visible = true
 			node.transparency = 0.0
@@ -960,16 +1035,8 @@ func update(delta: float) -> void:
 				part["prev_screen"] = sc
 				part["has_prev"] = true
 
-		if phase == "in" and p < 1.0:
+		if is_in and p < 1.0:
 			done = false
-		if phase == "out" and p > 0.0:
+		if not is_in and p > 0.0:
 			done = false
-
-	if overlay and overlay.kind == "suit":
-		overlay.sync_suit_fx()
-
-	if done:
-		if phase == "in":
-			start_pose()
-		else:
-			hide()
+	return done

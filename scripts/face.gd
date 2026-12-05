@@ -1,6 +1,6 @@
 extends Node2D
 
-const PRESETS := ["EMO / Loona", "Classic"]
+const PRESETS := ["Expressive", "Classic"]
 const COLOR := Color(0.20, 0.86, 1.0)
 const RIM_COLOR := Color(0.04, 0.52, 1.0)
 const CORE_COLOR := Color(0.97, 0.995, 1.0)
@@ -219,7 +219,7 @@ void fragment() {
 }
 """
 
-var preset := "EMO / Loona"
+var preset := "Expressive"
 var look := Vector2.ZERO  # -1..1 on each axis
 var mood := "neutral"
 var open := 1.0

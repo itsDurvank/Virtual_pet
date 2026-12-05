@@ -82,8 +82,221 @@ void fragment() {
 	float edge_v = 1.0 - smoothstep(0.68, 1.0, abs(v));
 	float edge_u = smoothstep(0.0, 0.03, u) * (1.0 - smoothstep(0.75, 1.0, u));
 	float intensity = clamp(halo * 0.55 + jet * 0.75 + shock * 0.95 + nozzle * 0.9, 0.0, 1.0) * edge_v * edge_u;
-	float alpha = intensity * clamp(0.40 + 0.55 * pwr, 0.0, 1.0);
-	COLOR = vec4(col * alpha, alpha);
+	float alpha = intensity * clamp(0.45 + 0.55 * pwr, 0.0, 1.0);
+	COLOR = vec4(col, alpha);
+}
+"""
+
+const MEGA_BEAM_SHADER := """
+shader_type canvas_item;
+render_mode unshaded;
+
+uniform float u_time = 0.0;
+uniform float u_prog = 0.5;
+uniform float u_aspect = 4.0;
+uniform vec4 u_core_col : source_color = vec4(0.55, 0.94, 1.0, 1.0);
+uniform vec4 u_outer_col : source_color = vec4(1.0, 0.48, 0.10, 1.0);
+
+float hash21(vec2 p) {
+	p = fract(p * vec2(123.34, 456.21));
+	p += dot(p, p + 45.32);
+	return fract(p.x * p.y);
+}
+
+float vnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(
+		mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+		mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+		f.y
+	);
+}
+
+void fragment() {
+	float u = UV.x;
+	float v = (UV.y - 0.5) * 2.0;
+
+	// Envelope: explosive snap-on, sustained roar, crisp taper
+	float env_in = smoothstep(0.0, 0.07, u_prog);
+	float env_out = 1.0 - smoothstep(0.80, 1.0, u_prog);
+	float env = env_in * env_out;
+
+	// Beam span lies in [0.14 .. 0.86] so muzzle & impact flares decay strictly to 0 before rect edges
+	float bu = clamp((u - 0.14) / 0.72, 0.0, 1.0);
+	float beam_mask = smoothstep(0.08, 0.15, u) * (1.0 - smoothstep(0.85, 0.92, u));
+	float flare_mask = smoothstep(0.01, 0.08, u) * (1.0 - smoothstep(0.92, 0.99, u));
+
+	float flow = bu * 11.0 - u_time * 30.0;
+	float n1 = vnoise(vec2(flow, v * 3.2 + u_time * 4.5));
+	float n2 = vnoise(vec2(flow * 2.4, v * 6.5 - u_time * 8.0));
+	float turb = n1 * 0.65 + n2 * 0.35;
+
+	float pulse = 1.0 + 0.16 * sin(bu * 18.0 - u_time * 38.0) + 0.10 * sin(u_time * 54.0);
+	float width = (0.28 + 0.12 * bu) * env * pulse * (0.85 + 0.30 * turb);
+	float vd = abs(v + (turb - 0.5) * 0.12 * env);
+
+	float core = exp(-(vd * vd) / max(0.002, width * width * 0.10));
+	float inner = smoothstep(width * 0.54, width * 0.08, vd);
+	float sheath = pow(exp(-(vd * vd) / max(0.008, width * width * 0.72)), 1.3);
+
+	// Dual counter-rotating helical plasma ribbons
+	float h1 = sin(bu * 26.0 - u_time * 36.0) * width * 0.62;
+	float h2 = sin(bu * 20.0 - u_time * 28.0 + 2.4) * width * 0.50;
+	float helix = exp(-pow((v - h1) / max(0.04, width * 0.16), 2.0))
+	            + exp(-pow((v - h2) / max(0.04, width * 0.16), 2.0));
+
+	// Compact muzzle flare (u=0.14) and impact plasma corona (u=0.86)
+	vec2 pm = vec2((u - 0.14) * u_aspect, v);
+	vec2 ph = vec2((u - 0.86) * u_aspect, v);
+	float muzzle = exp(-dot(pm, pm) * 4.8) * 1.15;
+	float impact = exp(-dot(ph, ph) * 3.2) * (1.30 + 0.25 * sin(u_time * 42.0));
+
+	vec3 beam_rim = u_core_col.rgb * vec3(0.22, 0.56, 1.0);
+	vec3 col = mix(beam_rim, u_core_col.rgb, clamp(sheath * 0.45 + inner * 0.85 + helix * 0.70, 0.0, 1.0));
+	col = mix(col, vec3(1.0), clamp(core * 1.15 + muzzle * 0.75 + impact * 0.70, 0.0, 1.0));
+
+	float edge_v = 1.0 - smoothstep(0.42, 0.92, abs(v));
+	float beam_a = clamp(sheath * 0.58 + inner * 0.90 + core + helix * 0.50, 0.0, 1.0) * beam_mask;
+	float flare_a = clamp((muzzle + impact) * 0.85, 0.0, 1.0) * flare_mask;
+	float raw_a = clamp(beam_a + flare_a, 0.0, 1.0) * env * edge_v;
+	float alpha = clamp((raw_a - 0.018) / 0.982, 0.0, 1.0);
+	COLOR = vec4(col, alpha);
+}
+"""
+
+const BLAST_FIREBALL_SHADER := """
+shader_type canvas_item;
+render_mode unshaded;
+
+uniform float u_time = 0.0;
+uniform float u_prog = 0.0;
+uniform float u_seed = 0.0;
+uniform float u_intensity = 1.0;
+
+float hash21(vec2 p) {
+	p = fract(p * vec2(127.1, 311.7));
+	p += dot(p, p + 34.5);
+	return fract(p.x * p.y);
+}
+
+float vnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(
+		mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+		mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+		f.y
+	);
+}
+
+float fbm(vec2 p) {
+	float v = 0.0;
+	float a = 0.5;
+	for (int i = 0; i < 4; i++) {
+		v += a * vnoise(p);
+		p = p * 2.07 + vec2(17.3, 9.1);
+		a *= 0.5;
+	}
+	return v;
+}
+
+void fragment() {
+	vec2 p = (UV - 0.5) * 2.0;
+	float r = length(p);
+
+	// Outwardly advecting, domain-warped billowing Cartesian turbulence (zero radial slices)
+	vec2 dir = (r > 0.001) ? (p / r) : vec2(0.0, -1.0);
+	vec2 flow = p * 3.1 - dir * (u_prog * 2.4) + vec2(u_seed * 3.7, -u_prog * 0.8 + u_seed * 1.9);
+	vec2 warp = vec2(fbm(flow + vec2(1.4, 2.8)), fbm(flow + vec2(5.2, 1.3)));
+	float billow = fbm(flow + warp * 1.55 + vec2(0.0, u_time * 1.6));
+	float detail = fbm(p * 7.2 - dir * (u_prog * 4.0) + warp * 1.2 + u_seed);
+
+	// Expanding multi-lobed cloud radius
+	float rad = mix(0.18, 0.84, pow(u_prog, 0.48));
+	float sdf = r - rad * (0.64 + 0.54 * billow);
+	float cloud = smoothstep(0.18, -0.22, sdf) * (1.0 - smoothstep(0.46, 1.0, u_prog));
+	float fire_mask = smoothstep(0.32, 0.72, billow * 0.7 + detail * 0.45 - r * 0.38) * cloud;
+	float core = exp(-(r * r) / max(0.015, mix(0.16, 0.025, u_prog))) * (0.65 + 0.55 * detail) * (1.0 - smoothstep(0.15, 0.62, u_prog));
+
+	// Crisp thin expanding pressure shockwave ring
+	float ring_r = mix(0.10, 0.94, pow(u_prog, 0.62));
+	float ring = exp(-pow((r - ring_r) / 0.028, 2.0)) * (1.0 - smoothstep(0.12, 0.82, u_prog));
+
+	// Dark billowing smoke outer cloud -> deep crimson -> fiery orange -> incandescent white-gold core
+	vec3 c_smoke = vec3(0.14, 0.11, 0.11);
+	vec3 c_soot  = vec3(0.34, 0.12, 0.05);
+	vec3 c_red   = vec3(0.95, 0.22, 0.03);
+	vec3 c_org   = vec3(1.0, 0.54, 0.08);
+	vec3 c_hot   = vec3(1.0, 0.96, 0.74);
+
+	vec3 col = mix(c_smoke, c_soot, smoothstep(0.15, 0.55, detail));
+	col = mix(col, c_red, smoothstep(0.10, 0.55, fire_mask));
+	col = mix(col, c_org, smoothstep(0.40, 0.85, fire_mask + detail * 0.25));
+	col = mix(col, c_hot, clamp(core * 1.1 + ring * 0.75, 0.0, 1.0));
+
+	float edge = 1.0 - smoothstep(0.68, 0.95, r);
+	float raw_a = (cloud * 0.94 + core + ring * 0.85) * edge * min(u_intensity, 1.35);
+	float alpha = clamp((raw_a - 0.018) / 0.982, 0.0, 1.0);
+	COLOR = vec4(col, alpha);
+}
+"""
+
+const FIRE_PLUME_SHADER := """
+shader_type canvas_item;
+render_mode unshaded;
+
+uniform float u_time = 0.0;
+uniform float u_prog = 0.0;
+uniform float u_seed = 0.0;
+
+float hash21(vec2 p) {
+	p = fract(p * vec2(127.1, 311.7));
+	p += dot(p, p + 34.5);
+	return fract(p.x * p.y);
+}
+
+float vnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(
+		mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+		mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+		f.y
+	);
+}
+
+void fragment() {
+	vec2 p = (UV - 0.5) * 2.0;
+	// Taper upward along -y (local top) with turbulent licking flames
+	float ny = p.y * 0.85 + 0.15;
+	float sway = sin(p.y * 4.0 - u_time * 16.0 + u_seed) * 0.14 * (0.5 - p.y * 0.5);
+	float n1 = vnoise(vec2(p.x * 3.5 + u_seed, p.y * 3.5 + u_time * 9.0));
+	float n2 = vnoise(vec2(p.x * 7.0 - u_seed, p.y * 7.0 + u_time * 14.0));
+	float turb = n1 * 0.65 + n2 * 0.35;
+
+	float width = mix(0.62, 0.18, clamp((0.7 - p.y) / 1.4, 0.0, 1.0));
+	float d = length(vec2((p.x + sway) / max(width, 0.12), ny)) - (0.48 + 0.44 * turb);
+	float flame = smoothstep(0.18, -0.22, d);
+	float hot = exp(-dot(vec2(p.x + sway, p.y - 0.12), vec2(p.x + sway, p.y - 0.12)) * 5.2);
+
+	float life = (1.0 - smoothstep(0.25, 1.0, u_prog)) * smoothstep(0.0, 0.08, u_prog);
+	float edge = 1.0 - smoothstep(0.65, 0.96, length(p));
+	float raw_a = (flame * 0.88 + hot * 0.9) * life * edge;
+	float alpha = clamp((raw_a - 0.02) / 0.98, 0.0, 1.0);
+
+	vec3 c_smoke = vec3(0.26, 0.06, 0.02);
+	vec3 c_red = vec3(0.98, 0.24, 0.03);
+	vec3 c_org = vec3(1.0, 0.58, 0.08);
+	vec3 c_hot = vec3(1.0, 0.95, 0.65);
+
+	vec3 col = mix(c_smoke, c_red, smoothstep(0.0, 0.4, flame));
+	col = mix(col, c_org, clamp(flame * 0.8 + turb * 0.35, 0.0, 1.0));
+	col = mix(col, c_hot, clamp(hot * 0.95, 0.0, 1.0));
+	COLOR = vec4(col, alpha);
 }
 """
 
@@ -98,15 +311,37 @@ var suit_wakes: Array = []         # [pos, dir, age, max_age, rad]
 var suit_impacts: Array = []       # [pos, age, max_age, cracks, seed]
 var suit_sparks: Array = []        # [pos, vel, age, max_age, size]
 var suit_rings: Array = []         # [pos, age, max_age]
+var suit_smokes: Array = []        # [pos, vel, age, max_age, rad]
+var suit_flames: Array = []        # [pos, vel, age, max_age, rad, seed]
+var suit_debris: Array = []        # [pos, vel, rot, rot_vel, age, max_age, size, bounce_y]
+var suit_slashes: Array = []       # [pos, dir, age, max_age, rad]
+var suit_mega_beams: Array = []    # [from, to, age, max_age, width]
+var suit_blasts: Array = []        # [pos, age, max_age, rad, intensity, seed]
+var enemy_bolts: Array = []        # [pos, vel, age, max_age]
 var _thruster_shader: Shader
+var _mega_beam_shader: Shader
+var _blast_shader: Shader
+var _fire_shader: Shader
 var _suit_jet_layer: Node2D
 var _suit_top_layer: Node2D
 var _suit_jet_rects: Array = []
+var _mega_beam_rects: Array = []
+var _blast_rects: Array = []
+var _fire_rects: Array = []
 
 func _ensure_suit_layers() -> void:
 	if _thruster_shader == null:
 		_thruster_shader = Shader.new()
 		_thruster_shader.code = NITRO_THRUSTER_SHADER
+	if _mega_beam_shader == null:
+		_mega_beam_shader = Shader.new()
+		_mega_beam_shader.code = MEGA_BEAM_SHADER
+	if _blast_shader == null:
+		_blast_shader = Shader.new()
+		_blast_shader.code = BLAST_FIREBALL_SHADER
+	if _fire_shader == null:
+		_fire_shader = Shader.new()
+		_fire_shader.code = FIRE_PLUME_SHADER
 	if _suit_jet_layer == null:
 		_suit_jet_layer = Node2D.new()
 		_suit_jet_layer.z_index = 1
@@ -147,8 +382,21 @@ func stop() -> void:
 	suit_impacts.clear()
 	suit_sparks.clear()
 	suit_rings.clear()
+	suit_smokes.clear()
+	suit_flames.clear()
+	suit_debris.clear()
+	suit_slashes.clear()
+	suit_mega_beams.clear()
+	suit_blasts.clear()
+	enemy_bolts.clear()
 	for jr in _suit_jet_rects:
 		(jr as ColorRect).visible = false
+	for br in _mega_beam_rects:
+		(br as ColorRect).visible = false
+	for fr in _blast_rects:
+		(fr as ColorRect).visible = false
+	for flr in _fire_rects:
+		(flr as ColorRect).visible = false
 	if _suit_top_layer:
 		_suit_top_layer.queue_redraw()
 	modulate = Color.WHITE
@@ -683,18 +931,18 @@ func _draw() -> void:
 			draw_suit()
 
 func has_active_suit_fx() -> bool:
-	return not suit_beams.is_empty() or not suit_wakes.is_empty() or not suit_impacts.is_empty() or not suit_sparks.is_empty() or not suit_rings.is_empty() or not suit_trails.is_empty()
+	return not suit_beams.is_empty() or not suit_wakes.is_empty() or not suit_impacts.is_empty() or not suit_sparks.is_empty() or not suit_rings.is_empty() or not suit_trails.is_empty() or not suit_smokes.is_empty() or not suit_flames.is_empty() or not suit_debris.is_empty() or not suit_slashes.is_empty() or not suit_mega_beams.is_empty() or not suit_blasts.is_empty() or not enemy_bolts.is_empty()
 
 func set_suit_colors(core_col: Color, outer_col: Color) -> void:
 	suit_core_col = core_col
 	suit_outer_col = outer_col
 
-func add_suit_jet(p: Vector2, back_dir: Vector2, power: float, _tag := "") -> void:
-	suit_jets.append([p, back_dir, power, _tag])
+func add_suit_jet(p: Vector2, back_dir: Vector2, power: float, _tag := "", core_col := Color(-1, 0, 0), outer_col := Color(-1, 0, 0), size_mul := 1.0) -> void:
+	suit_jets.append([p, back_dir, power, _tag, core_col, outer_col, size_mul])
 	if randf() < clampf(power * 0.75, 0.2, 0.95):
 		var jitter := Vector2(randf_range(-16.0, 16.0), randf_range(-16.0, 16.0))
-		var sp_vel := back_dir * randf_range(150.0, 360.0) * clampf(power, 0.4, 1.4) + jitter
-		suit_sparks.append([p + back_dir * randf_range(6.0, 18.0), sp_vel, 0.0, randf_range(0.14, 0.28), randf_range(2.2, 4.0)])
+		var sp_vel := back_dir * randf_range(150.0, 360.0) * clampf(power, 0.4, 1.4) * size_mul + jitter
+		suit_sparks.append([p + back_dir * randf_range(6.0, 18.0) * size_mul, sp_vel, 0.0, randf_range(0.14, 0.28), randf_range(2.2, 4.0) * clampf(size_mul, 0.65, 1.2)])
 
 func sync_suit_fx() -> void:
 	_ensure_suit_layers()
@@ -718,20 +966,93 @@ func sync_suit_fx() -> void:
 		var p: Vector2 = jet[0]
 		var bdir: Vector2 = (jet[1] as Vector2).normalized()
 		var pwr := clampf(float(jet[2]), 0.15, 1.55)
-		var length := (46.0 + 115.0 * pwr) * (0.94 + 0.08 * sin(t * 48.0 + float(i)))
-		var height := 32.0 + 26.0 * pwr
+		var sz_mul := float(jet[6]) if jet.size() > 6 else 1.0
+		var length := (46.0 + 115.0 * pwr) * (0.94 + 0.08 * sin(t * 48.0 + float(i))) * sz_mul
+		var height := (32.0 + 26.0 * pwr) * sz_mul
 		cr.size = Vector2(length, height)
 		cr.pivot_offset = Vector2(0.0, height * 0.5)
-		cr.position = p + bdir * 3.0 - cr.pivot_offset
+		cr.position = p - bdir * 4.0 - cr.pivot_offset
 		cr.rotation = bdir.angle()
 		cr.visible = true
 		var sm := cr.material as ShaderMaterial
+		var c_col: Color = jet[4] if (jet.size() > 4 and (jet[4] as Color).r >= 0.0) else suit_core_col
+		var o_col: Color = jet[5] if (jet.size() > 5 and (jet[5] as Color).r >= 0.0) else suit_outer_col
 		sm.set_shader_parameter("u_time", t)
 		sm.set_shader_parameter("u_thrust", pwr)
+		sm.set_shader_parameter("u_core_col", c_col)
+		sm.set_shader_parameter("u_outer_col", o_col)
+	_sync_shader_pool(_mega_beam_rects, suit_mega_beams.size(), _mega_beam_shader, _suit_top_layer, true)
+	for i in _mega_beam_rects.size():
+		var cr: ColorRect = _mega_beam_rects[i]
+		if i >= suit_mega_beams.size():
+			cr.visible = false
+			continue
+		var bm: Array = suit_mega_beams[i]
+		var from_p: Vector2 = bm[0]
+		var to_p: Vector2 = bm[1]
+		var diff := to_p - from_p
+		var dist := maxf(diff.length(), 10.0)
+		var total_len := dist / 0.72
+		var h := float(bm[4]) * 1.25
+		cr.size = Vector2(total_len, h)
+		cr.pivot_offset = Vector2(total_len * 0.14, h * 0.5)
+		cr.position = from_p - cr.pivot_offset
+		cr.rotation = diff.angle()
+		cr.visible = true
+		var sm := cr.material as ShaderMaterial
+		sm.set_shader_parameter("u_time", t)
+		sm.set_shader_parameter("u_prog", clampf(float(bm[2]) / maxf(float(bm[3]), 0.01), 0.0, 1.0))
+		sm.set_shader_parameter("u_aspect", total_len / maxf(h, 1.0))
 		sm.set_shader_parameter("u_core_col", suit_core_col)
 		sm.set_shader_parameter("u_outer_col", suit_outer_col)
+	_sync_shader_pool(_blast_rects, suit_blasts.size(), _blast_shader, _suit_top_layer, false)
+	for i in _blast_rects.size():
+		var cr: ColorRect = _blast_rects[i]
+		if i >= suit_blasts.size():
+			cr.visible = false
+			continue
+		var bl: Array = suit_blasts[i]
+		var rad := float(bl[3])
+		cr.size = Vector2(rad * 2.0, rad * 2.0)
+		cr.position = (bl[0] as Vector2) - Vector2(rad, rad)
+		cr.visible = true
+		var sm := cr.material as ShaderMaterial
+		sm.set_shader_parameter("u_time", t)
+		sm.set_shader_parameter("u_prog", clampf(float(bl[1]) / maxf(float(bl[2]), 0.01), 0.0, 1.0))
+		sm.set_shader_parameter("u_intensity", float(bl[4]))
+		sm.set_shader_parameter("u_seed", float(bl[5]))
+	_sync_shader_pool(_fire_rects, suit_flames.size(), _fire_shader, _suit_top_layer, true)
+	for i in _fire_rects.size():
+		var cr: ColorRect = _fire_rects[i]
+		if i >= suit_flames.size():
+			cr.visible = false
+			continue
+		var fl: Array = suit_flames[i]
+		var r := float(fl[4]) * 1.65
+		cr.size = Vector2(r * 2.0, r * 2.4)
+		cr.pivot_offset = Vector2(r, r * 1.2)
+		cr.position = (fl[0] as Vector2) - cr.pivot_offset
+		var fvel: Vector2 = fl[1]
+		cr.rotation = (fvel.angle() + PI * 0.5) if fvel.length_squared() > 900.0 else 0.0
+		cr.visible = true
+		var sm := cr.material as ShaderMaterial
+		sm.set_shader_parameter("u_time", t)
+		sm.set_shader_parameter("u_prog", clampf(float(fl[2]) / maxf(float(fl[3]), 0.01), 0.0, 1.0))
+		sm.set_shader_parameter("u_seed", float(fl[5]))
 	if _suit_top_layer:
 		_suit_top_layer.queue_redraw()
+
+func _sync_shader_pool(pool: Array, needed: int, sh: Shader, parent_layer: Node2D, behind := false) -> void:
+	while pool.size() < needed:
+		var cr := ColorRect.new()
+		cr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cr.show_behind_parent = behind
+		var sm := ShaderMaterial.new()
+		sm.shader = sh
+		cr.material = sm
+		cr.visible = false
+		parent_layer.add_child(cr)
+		pool.append(cr)
 
 func add_suit_landing_shock(p: Vector2) -> void:
 	suit_rings.append([p, 0.0, 0.50])
@@ -779,6 +1100,53 @@ func add_suit_impact(p: Vector2) -> void:
 		var v := Vector2(cos(a), sin(a)) * randf_range(110.0, 240.0)
 		suit_sparks.append([p, v, 0.0, randf_range(0.18, 0.38), randf_range(2.2, 4.2)])
 
+func add_fire_puff(p: Vector2, vel: Vector2, rad := 16.0, with_smoke := true) -> void:
+	suit_flames.append([p + Vector2(randf_range(-5.0, 5.0), randf_range(-5.0, 5.0)), vel + Vector2(randf_range(-25.0, 25.0), randf_range(-65.0, -20.0)), 0.0, randf_range(0.24, 0.44), rad, randf_range(0.0, 10.0)])
+	if with_smoke and randf() < 0.72:
+		suit_smokes.append([p + Vector2(randf_range(-6.0, 6.0), randf_range(-6.0, 6.0)), vel * 0.3 + Vector2(randf_range(-18.0, 18.0), randf_range(-75.0, -35.0)), 0.0, randf_range(0.55, 0.95), rad * 1.15])
+	if randf() < 0.45:
+		suit_sparks.append([p, vel * 0.4 + Vector2(randf_range(-85.0, 85.0), randf_range(-120.0, 30.0)), 0.0, randf_range(0.22, 0.40), randf_range(2.0, 3.8)])
+
+func add_slash_hit(p: Vector2, dir: Vector2, rad := 48.0) -> void:
+	suit_slashes.append([p, dir.normalized() if dir.length_squared() > 0.01 else Vector2.RIGHT, 0.0, 0.26, rad])
+	suit_rings.append([p, 0.0, 0.34])
+	for i in 14:
+		var a := dir.angle() + randf_range(-1.25, 1.25)
+		var v := Vector2(cos(a), sin(a)) * randf_range(180.0, 420.0)
+		suit_sparks.append([p, v, 0.0, randf_range(0.18, 0.36), randf_range(2.6, 4.8)])
+
+func add_explosion(p: Vector2, rad := 130.0, intensity := 1.0, debris_count := 10, bounce_y := 99999.0) -> void:
+	suit_blasts.append([p, 0.0, lerpf(0.55, 0.95, clampf(rad / 320.0, 0.0, 1.0)), rad, intensity, randf_range(0.0, 10.0)])
+	suit_rings.append([p, 0.0, lerpf(0.36, 0.62, clampf(rad / 320.0, 0.0, 1.0))])
+	for i in maxi(debris_count / 2, 4):
+		var a := randf_range(0.0, TAU)
+		var spd := randf_range(50.0, 180.0) * (rad / 120.0)
+		suit_smokes.append([p + Vector2(cos(a), sin(a)) * rad * 0.12, Vector2(cos(a) * spd * 0.5, sin(a) * spd * 0.4 - 45.0), 0.0, randf_range(0.75, 1.35), randf_range(18.0, 34.0) * (rad / 130.0)])
+		suit_flames.append([p + Vector2(cos(a), sin(a)) * rad * 0.14, Vector2(cos(a), sin(a)) * spd * 0.8, 0.0, randf_range(0.28, 0.52), randf_range(14.0, 26.0) * (rad / 130.0), randf_range(0.0, 10.0)])
+	for i in debris_count:
+		var a := randf_range(-PI * 0.95, -PI * 0.05) if p.y > bounce_y - 40.0 else randf_range(0.0, TAU)
+		var spd := randf_range(180.0, 520.0) * clampf(rad / 130.0, 0.8, 1.7)
+		suit_debris.append([p, Vector2(cos(a), sin(a)) * spd, randf_range(0.0, TAU), randf_range(-14.0, 14.0), 0.0, randf_range(0.65, 1.25), randf_range(4.0, 9.0), bounce_y])
+	for i in debris_count * 2:
+		var a := randf_range(0.0, TAU)
+		var v := Vector2(cos(a), sin(a)) * randf_range(160.0, 520.0) * clampf(rad / 130.0, 0.8, 1.8)
+		suit_sparks.append([p, v, 0.0, randf_range(0.24, 0.55), randf_range(2.4, 4.8)])
+
+func add_mega_beam(from_p: Vector2, to_p: Vector2, duration := 1.4, width := 180.0) -> void:
+	suit_mega_beams.append([from_p, to_p, 0.0, duration, width])
+
+func update_mega_beam(idx: int, from_p: Vector2, to_p: Vector2) -> void:
+	if idx >= 0 and idx < suit_mega_beams.size():
+		suit_mega_beams[idx][0] = from_p
+		suit_mega_beams[idx][1] = to_p
+
+func add_enemy_bolt(from_p: Vector2, to_p: Vector2, speed := 1050.0) -> void:
+	var dir := (to_p - from_p).normalized()
+	if dir.length_squared() < 0.01:
+		dir = Vector2.DOWN
+	enemy_bolts.append([from_p, dir * speed, 0.0, 1.35])
+	suit_sparks.append([from_p, dir * 180.0, 0.0, 0.14, 3.0])
+
 func step_suit(delta: float) -> void:
 	for i in range(suit_trails.size() - 1, -1, -1):
 		var tr: Array = suit_trails[i]
@@ -820,6 +1188,59 @@ func step_suit(delta: float) -> void:
 			])
 		if new_age >= float(imp[2]):
 			suit_impacts.remove_at(i)
+	for i in range(suit_smokes.size() - 1, -1, -1):
+		var sm: Array = suit_smokes[i]
+		sm[0] += (sm[1] as Vector2) * delta
+		sm[1] = (sm[1] as Vector2) * 0.96
+		sm[2] = float(sm[2]) + delta
+		if float(sm[2]) >= float(sm[3]):
+			suit_smokes.remove_at(i)
+	for i in range(suit_flames.size() - 1, -1, -1):
+		var fl: Array = suit_flames[i]
+		fl[0] += (fl[1] as Vector2) * delta
+		fl[1] = (fl[1] as Vector2) * 0.93
+		fl[2] = float(fl[2]) + delta
+		if float(fl[2]) >= float(fl[3]):
+			suit_flames.remove_at(i)
+	for i in range(suit_debris.size() - 1, -1, -1):
+		var db: Array = suit_debris[i]
+		var dv: Vector2 = db[1]
+		dv.y += 680.0 * delta
+		var dp: Vector2 = db[0] + dv * delta
+		var by: float = db[7]
+		if dp.y > by:
+			dp.y = by
+			dv.y = -absf(dv.y) * 0.45
+			dv.x *= 0.72
+		db[0] = dp
+		db[1] = dv
+		db[2] = float(db[2]) + float(db[3]) * delta
+		db[4] = float(db[4]) + delta
+		if randf() < 0.35:
+			suit_sparks.append([dp, Vector2(randf_range(-30.0, 30.0), randf_range(-60.0, -10.0)), 0.0, 0.18, 2.0])
+		if float(db[4]) >= float(db[5]):
+			suit_debris.remove_at(i)
+	for i in range(suit_slashes.size() - 1, -1, -1):
+		var sl: Array = suit_slashes[i]
+		sl[2] = float(sl[2]) + delta
+		if float(sl[2]) >= float(sl[3]):
+			suit_slashes.remove_at(i)
+	for i in range(suit_mega_beams.size() - 1, -1, -1):
+		var mb: Array = suit_mega_beams[i]
+		mb[2] = float(mb[2]) + delta
+		if float(mb[2]) >= float(mb[3]):
+			suit_mega_beams.remove_at(i)
+	for i in range(suit_blasts.size() - 1, -1, -1):
+		var bl: Array = suit_blasts[i]
+		bl[1] = float(bl[1]) + delta
+		if float(bl[1]) >= float(bl[2]):
+			suit_blasts.remove_at(i)
+	for i in range(enemy_bolts.size() - 1, -1, -1):
+		var eb: Array = enemy_bolts[i]
+		eb[0] = (eb[0] as Vector2) + (eb[1] as Vector2) * delta
+		eb[2] = float(eb[2]) + delta
+		if float(eb[2]) >= float(eb[3]):
+			enemy_bolts.remove_at(i)
 	if _suit_top_layer:
 		_suit_top_layer.queue_redraw()
 
@@ -871,6 +1292,12 @@ func draw_suit() -> void:
 		draw_arc(Vector2.ZERO, rad, 0.0, TAU, 28, Color(suit_core_col.r, suit_core_col.g, suit_core_col.b, 0.62 * alpha), 3.2 * alpha + 0.8, true)
 		draw_arc(Vector2.ZERO, rad * 0.72, 0.0, TAU, 24, Color(1.0, 1.0, 1.0, 0.42 * alpha), 1.8 * alpha, true)
 		draw_set_transform(Vector2.ZERO)
+	for sm in suit_smokes:
+		var prog := clampf(float(sm[2]) / float(sm[3]), 0.0, 1.0)
+		var alpha := (1.0 - prog) * 0.58
+		var r := float(sm[4]) * (0.65 + 0.95 * prog)
+		draw_circle(sm[0], r, Color(0.16, 0.15, 0.18, alpha))
+		draw_circle((sm[0] as Vector2) + Vector2(-r * 0.25, -r * 0.2), r * 0.65, Color(0.26, 0.24, 0.28, alpha * 0.7))
 
 # Drawn in child Node2D (z_index = 2) above screen impacts
 func draw_suit_top() -> void:
@@ -917,3 +1344,46 @@ func draw_suit_top() -> void:
 		canvas.draw_polyline(arc_pts, Color(1.0, 1.0, 1.0, 0.85 * k), 2.2 * k, true)
 		canvas.draw_circle(from_p, 20.0 * k, Color(suit_core_col.r, suit_core_col.g, suit_core_col.b, 0.72 * k))
 		canvas.draw_circle(from_p, 10.0 * k, Color(1.0, 1.0, 1.0, 0.96 * k))
+	for db in suit_debris:
+		var prog := clampf(float(db[4]) / float(db[5]), 0.0, 1.0)
+		var alpha := 1.0 - prog * prog
+		var sz := float(db[6])
+		canvas.draw_set_transform(db[0], float(db[2]))
+		canvas.draw_rect(Rect2(-sz, -sz * 0.45, sz * 2.0, sz * 0.9), Color(0.24, 0.26, 0.30, alpha))
+		canvas.draw_rect(Rect2(-sz * 0.7, -sz * 0.25, sz * 1.4, sz * 0.5), Color(1.0, 0.48, 0.12, alpha * (1.0 - prog * 0.6)))
+		canvas.draw_set_transform(Vector2.ZERO)
+	for sl in suit_slashes:
+		var prog := clampf(float(sl[2]) / float(sl[3]), 0.0, 1.0)
+		var alpha := 1.0 - prog
+		var d: Vector2 = sl[1]
+		var r := float(sl[4]) * (0.75 + 0.65 * prog)
+		canvas.draw_set_transform((sl[0] as Vector2) - d * r * 0.25, d.angle())
+		canvas.draw_arc(Vector2.ZERO, r, -1.05, 1.05, 20, Color(suit_core_col.r, suit_core_col.g, suit_core_col.b, 0.90 * alpha), 7.0 * alpha + 1.0, true)
+		canvas.draw_arc(Vector2.ZERO, r * 0.92, -0.85, 0.85, 16, Color(1.0, 1.0, 1.0, 0.95 * alpha), 3.0 * alpha, true)
+		canvas.draw_set_transform(Vector2.ZERO)
+	for mb in suit_mega_beams:
+		var prog := clampf(float(mb[2]) / maxf(float(mb[3]), 0.01), 0.0, 1.0)
+		var env := smoothstep(0.0, 0.08, prog) * (1.0 - smoothstep(0.78, 1.0, prog))
+		var from_p: Vector2 = mb[0]
+		var to_p: Vector2 = mb[1]
+		var diff := to_p - from_p
+		var perp := Vector2(-diff.y, diff.x).normalized() if diff.length() > 1.0 else Vector2.UP
+		for arc_i in 2:
+			var pts := PackedVector2Array([from_p])
+			for s in range(1, 10):
+				var u := float(s) / 10.0
+				var jit := sin(t * 72.0 + float(s) * 3.1 + float(arc_i) * 4.5) * 26.0 * env
+				pts.append(from_p.lerp(to_p, u) + perp * jit)
+			pts.append(to_p)
+			canvas.draw_polyline(pts, Color(suit_core_col.r, suit_core_col.g, suit_core_col.b, 0.72 * env), 3.2, true)
+			canvas.draw_polyline(pts, Color(1.0, 1.0, 1.0, 0.90 * env), 1.4, true)
+	for eb in enemy_bolts:
+		var p_eb: Vector2 = eb[0]
+		var v_eb: Vector2 = eb[1]
+		var dir := v_eb.normalized()
+		var tail := p_eb - dir * 42.0
+		canvas.draw_line(tail, p_eb, Color(1.0, 0.12, 0.08, 0.55), 12.0, true)
+		canvas.draw_line(p_eb - dir * 28.0, p_eb, Color(1.0, 0.42, 0.12, 0.92), 6.0, true)
+		canvas.draw_line(p_eb - dir * 14.0, p_eb, Color(1.0, 0.95, 0.85, 0.98), 2.8, true)
+		canvas.draw_circle(p_eb, 5.5, Color(1.0, 0.35, 0.15, 0.75))
+		canvas.draw_circle(p_eb, 2.8, Color(1.0, 0.98, 0.90, 1.0))

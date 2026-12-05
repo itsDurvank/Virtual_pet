@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://si56mq4j75pb"
-path="res://.godot/imported/purplearmour.blend-5f42a3fd1bf966a2d6027c98bdcef5ca.scn"
+uid="uid://dxvpxo0farrq2"
+path="res://.godot/imported/newarmour.blend-eb49516b56f5c53d3955ab147862521c.scn"
 
 [deps]
 
-source_file="res://purplearmour.blend"
-dest_files=["res://.godot/imported/purplearmour.blend-5f42a3fd1bf966a2d6027c98bdcef5ca.scn"]
+source_file="res://assets/models/newarmour.blend"
+dest_files=["res://.godot/imported/newarmour.blend-eb49516b56f5c53d3955ab147862521c.scn"]
 
 [params]
 

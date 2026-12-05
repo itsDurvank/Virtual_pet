@@ -2,7 +2,7 @@ extends Node3D
 
 const SIZES := [0.55, 0.75, 1.0]   # small, medium, large (1.0 = original size)
 const SIZE_NAMES := ["Small", "Medium", "Large"]
-const EYE_PRESETS := ["EMO / Loona", "Classic"]
+const EYE_PRESETS := ["Expressive", "Classic"]
 const REMIND_CHOICES := [0, 15, 30, 45, 60]   # minutes between "drink water / stretch" reminders (0 = off)
 const SETTINGS_FILE := "user://pet.cfg"
 const THROW_SPEED := 1500.0  # higher = you must throw harder to make it angry
@@ -92,7 +92,7 @@ const WATCH_PAUSE := ["paused?", "didnt like it?", "hey i was having fun", "umm?
 const WATCH_PAUSE_DELAY := 2.0   # seconds of silence before asking if the video paused (avoids reel-reload flicker)
 const WATCH_END := ["that was fun!", "the end! that was good!", "what a show!", "great movie!"]
 const SHOW_TEST_MENU := true   # TESTING: shows "Testing" in the right-click menu. Set to false (or delete) for production
-const AIR_STATES := ["hop", "walk", "pounce", "chase", "peek", "ball", "suit_flight"]  # states where the window may be off the floor
+const AIR_STATES := ["hop", "walk", "pounce", "chase", "peek", "ball", "suit_flight", "spaceship"]  # states where the window may be off the floor
 
 # things it does by itself when left alone: [name, how often]
 const RARE_EVENTS := ["chase", "ball", "bubbles", "rain", "snow", "peek", "pounce", "suit"]
@@ -108,6 +108,7 @@ const PLAY_ITEMS := [
 	["Dance", "dance"], ["Wink", "wink"], ["Wave", "wave"], ["Butterfly", "chase"],
 	["Tickle", "tickle"], ["Sneeze", "sneeze"], ["Ball", "ball"], ["Bubbles", "bubbles"],
 	["Rain", "rain"], ["Snow", "snow"], ["Walk around", "walk"], ["Popcorn movie", "watch_demo"],
+	["spaceshipkill", "spaceshipkill"],
 ]
 # ---- TESTING menu entries (remove together with SHOW_TEST_MENU for production)
 const TEST_ACTIONS := [
@@ -116,7 +117,7 @@ const TEST_ACTIONS := [
 	["Peek-a-boo", "peek"], ["Pounce", "pounce"], ["Run away", "run"], ["Bow", "bow"], ["Nod", "nod"],
 	["Shake no", "no"], ["Stretch", "stretch"], ["Shy", "shy"], ["Faint (hungry)", "faint"],
 	["Watch video (video on right)", "watch_right"], ["Watch video (video on left)", "watch_left"], ["Faint (sleepy)", "faint_tired"], ["Bored", "bored"], ["Dollar eyes", "dollar"], ["Suspicious", "suspicious"],
-	["Says he is hungry", "hungry"], ["Says he is lonely", "lonely"], ["Dizzy", "dizzy"], ["Wake up", "wake"], ["Iron suit up", "suit"],
+	["Says he is hungry", "hungry"], ["Says he is lonely", "lonely"], ["Dizzy", "dizzy"], ["Wake up", "wake"], ["Iron suit up", "suit"], ["Dance", "dance"],
 ]
 # [label, food, joy, energy]
 const TEST_STATS := [
@@ -147,11 +148,14 @@ const M_SIZE := 200     # + size number
 const M_REMIND := 300   # + position in REMIND_CHOICES
 const M_EYES := 800     # + position in EYE_PRESETS
 const M_SUIT := 900     # + position in IronSuitScript.SUIT_MODELS
+const M_UNSUIT := 950
 
 const PropsScript := preload("res://scripts/props.gd")
 const VideoWatcherScript := preload("res://scripts/video_watcher.gd")
 const IronSuitScript := preload("res://scripts/iron_suit.gd")
+const SpaceshipKillScript := preload("res://scripts/spaceship_kill.gd")
 const PackerScript := preload("res://scripts/file_packer.gd")
+const HoloMenuScript := preload("res://scripts/holo_menu.gd")
 
 var face
 var anim: AnimationPlayer
@@ -160,22 +164,18 @@ var bubble_holder: CenterContainer
 var props
 var watcher
 var suit
+var spaceship_kill
 var packer
 var pack_files := PackedStringArray()
 var pack_phase := ""   # eat, choose, pull, type, putaway
 var pack_t := 0.0
 var pack_ext := "zip"
 var pack_result := {}
-var menu: PopupMenu
-var play_menu: PopupMenu
-var suit_menu: PopupMenu
-var size_menu: PopupMenu
-var eye_menu: PopupMenu
-var remind_menu: PopupMenu
-var feed_menu: PopupMenu
-var test_act_menu: PopupMenu
-var test_stat_menu: PopupMenu
-var test_anger_menu: PopupMenu
+var holo_menu
+var bag_in_hand: Node3D
+var bag_throw_t := -1.0
+var bag_throw_side := -1
+var bag_hand_idx := -1
 
 var pet_size := 0.75
 var size_idx := 1
@@ -327,6 +327,9 @@ var skeleton: Skeleton3D
 var snack_bone := -1      # the bone that carries the cookie: food is drawn on it too
 var hand_r_bone := -1     # used to carry the laptop cleanly around his side without clipping
 var cookie_node: Node3D   # the cookie in his hands during the eating animation (hidden while he eats popcorn)
+var hp_node: Node3D
+var hp_dancing := false
+var hp_dance_idx := 0
 var fx_mode := ""
 var fx_time := 0.0
 var fx_delay := 0.0
@@ -389,10 +392,20 @@ func _ready() -> void:
 	watcher = VideoWatcherScript.new()
 	suit = IronSuitScript.new()
 	add_child(suit)
+	spaceship_kill = SpaceshipKillScript.new()
+	add_child(spaceship_kill)
 	if skeleton:
 		snack_bone = skeleton.find_bone("snack")
 		hand_r_bone = skeleton.find_bone("hand_R")
 		suit.setup(self)
+		spaceship_kill.setup(self)
+		setup_headphones()
+	var bag_packed := load("res://assets/models/bag.glb") as PackedScene
+	if bag_packed:
+		bag_in_hand = bag_packed.instantiate()
+		bag_in_hand.scale = Vector3.ONE * 0.40
+		bag_in_hand.visible = false
+		robot.add_child(bag_in_hand)
 	var screen_mesh: MeshInstance3D = robot.find_child("Screen", true, false)
 	screen_mesh.material_override = mat
 
@@ -409,7 +422,10 @@ func _ready() -> void:
 		anim.get_animation(clip(base)).loop_mode = Animation.LOOP_LINEAR
 	make_watch_eat_anims()
 	make_laptop_anims()
+	make_bag_anims()
+	make_dance_anims()
 	suit.make_anims(anim, clip("idle"))
+	spaceship_kill.make_anims(anim, clip("idle"))
 
 	make_bubble()
 	butterfly = load("res://scripts/butterfly.gd").new()
@@ -556,6 +572,8 @@ func set_state(new_state: String) -> void:
 		settle()
 	if state == "suit_flight" and suit:
 		suit.on_state_interrupted(new_state)
+	if state == "spaceship" and new_state != "spaceship" and spaceship_kill:
+		spaceship_kill.stop(suit != null and suit.phase == "hold")
 	state = new_state
 	if new_state != "mad":
 		mad_mode = ""
@@ -568,6 +586,9 @@ func set_state(new_state: String) -> void:
 	cue_time = 0.0
 	cue_force = false
 	follow = ""
+	hp_dancing = false
+	if hp_node:
+		hp_node.visible = false
 	sleep_after = false
 	fx_mode = ""
 	fx_time = 0.0
@@ -599,15 +620,16 @@ func idle_mood() -> String:
 		return "tired"       # half-closed, drooping eyes
 	return "neutral"
 
-func greeting() -> Array:
-	var h: int = Time.get_datetime_dict_from_system()["hour"]
+func greeting(h := -1) -> Array:
+	if h < 0:
+		h = Time.get_datetime_dict_from_system()["hour"]
 	if h >= 5 and h < 12:
 		return ["happy", "good morning!"]
 	if h >= 12 and h < 17:
 		return ["happy", "good afternoon!"]
 	if h >= 17 and h < 22:
 		return ["happy", "good evening!"]
-	return ["happy", "hi hi!"]
+	return ["sleepy", "it's night, so late!"]
 
 # ------------------------------------------------------------ actions
 func go_free() -> void:
@@ -686,6 +708,9 @@ func run_action(action: String) -> void:
 		"suit":
 			if suit:
 				suit.start_up()
+		"spaceshipkill":
+			if spaceship_kill:
+				spaceship_kill.start()
 		"pet":
 			pet_rest = 0.0
 			pet()
@@ -785,10 +810,17 @@ func start_dizzy() -> void:
 	fx("dizzy")
 
 func dance() -> void:
-	perform("idle", "happy", "la la la~", 4.0)
-	cues = [[1.5, "star", "yay!"], [1.5, "happy", "la la la~"]]
-	fx("dance")
-	bump(0.0, 5.0, -0.3)
+	var clip_name := "hp_dance_%d" % hp_dance_idx
+	hp_dance_idx = (hp_dance_idx + 1 + (randi() % 2)) % 3
+	perform(clip_name if anim.has_animation(clip_name) else "idle", "happy", "ooh, headphones!", 7.4)
+	hp_dancing = hp_node != null and anim.has_animation(clip_name)
+	var lines := [
+		[[1.2, "star", "vibes~", "dance"], [1.8, "wink", "la la la~"], [1.8, "laugh", "feeling the beat!"], [1.4, "happy", "hehe!"]],
+		[[1.2, "laugh", "clap clap!", "dance"], [1.8, "star", "bop bop~"], [1.8, "happy", "so catchy!"], [1.4, "wink", "yay!"]],
+		[[1.2, "star", "disco time!", "dance"], [1.8, "happy", "woohoo~"], [1.8, "wink", "spin spin!"], [1.4, "laugh", "hehe!"]],
+	]
+	cues = lines[hp_dance_idx]
+	bump(0.0, 8.0, -0.5)
 
 func wink() -> void:
 	perform("wave", "wink", "hi hi!")
@@ -1583,120 +1615,119 @@ func on_files_dropped(files: PackedStringArray) -> void:
 	props.start_file_snack()
 	bump(15.0, 6.0, 0.0)
 
-func all_menus() -> Array:
-	return [menu, play_menu, suit_menu, size_menu, eye_menu, remind_menu, feed_menu, test_act_menu, test_stat_menu, test_anger_menu]
-
 func make_menu() -> void:
-	menu = PopupMenu.new()
-	play_menu = PopupMenu.new()
-	suit_menu = PopupMenu.new()
-	size_menu = PopupMenu.new()
-	eye_menu = PopupMenu.new()
-	remind_menu = PopupMenu.new()
-	feed_menu = PopupMenu.new()
-	test_act_menu = PopupMenu.new()
-	test_stat_menu = PopupMenu.new()
-	test_anger_menu = PopupMenu.new()
-	play_menu.name = "PlayMenu"
-	suit_menu.name = "SuitMenu"
-	size_menu.name = "SizeMenu"
-	eye_menu.name = "EyeMenu"
-	remind_menu.name = "RemindMenu"
-	feed_menu.name = "FeedMenu"
-	test_act_menu.name = "TestActMenu"
-	test_stat_menu.name = "TestStatMenu"
-	test_anger_menu.name = "TestAngerMenu"
-	menu.add_child(play_menu)
-	play_menu.add_child(suit_menu)
-	menu.add_child(size_menu)
-	menu.add_child(eye_menu)
-	menu.add_child(remind_menu)
-	menu.add_child(feed_menu)
-	menu.add_child(test_act_menu)
-	menu.add_child(test_stat_menu)
-	menu.add_child(test_anger_menu)
-	add_child(menu)
-	for m in all_menus():
-		m.add_theme_font_size_override("font_size", 16)
-		m.id_pressed.connect(on_menu)
+	holo_menu = HoloMenuScript.new()
+	add_child(holo_menu)
+	holo_menu.setup(pet_size)
+	holo_menu.item_selected.connect(on_menu)
 
 func open_menu() -> void:
-	for m in all_menus():
-		m.clear()
+	if holo_menu.is_open():
+		holo_menu.close_menu()
+		return
+
+	var play_items: Array = []
 	for i in PLAY_ITEMS.size():
-		play_menu.add_item(PLAY_ITEMS[i][0], M_PLAY + i)
+		play_items.append({"label": PLAY_ITEMS[i][0], "id": M_PLAY + i})
+	var suit_items: Array = []
 	for i in IronSuitScript.SUIT_MODELS.size():
-		suit_menu.add_radio_check_item(IronSuitScript.SUIT_MODELS[i]["name"], M_SUIT + i)
-		suit_menu.set_item_checked(i, suit != null and suit.suit_idx == i)
-	play_menu.add_submenu_node_item("Iron suit up", suit_menu)
+		suit_items.append({
+			"label": IronSuitScript.SUIT_MODELS[i]["name"],
+			"id": M_SUIT + i,
+			"checked": suit != null and suit.suit_idx == i,
+		})
+	if suit != null and suit.phase != "":
+		suit_items.append({"sep": true})
+		suit_items.append({"label": "Unsuit", "id": M_UNSUIT})
+	play_items.append({"label": "Iron suit up", "sub": {"title": "IRON SUIT", "items": suit_items}})
+
+	var size_items: Array = []
 	for i in SIZES.size():
-		size_menu.add_radio_check_item(SIZE_NAMES[i], M_SIZE + i)
-		size_menu.set_item_checked(i, i == size_idx)
+		size_items.append({"label": SIZE_NAMES[i], "id": M_SIZE + i, "checked": i == size_idx})
+
+	var eye_items: Array = []
 	for i in EYE_PRESETS.size():
-		eye_menu.add_radio_check_item(EYE_PRESETS[i], M_EYES + i)
-		eye_menu.set_item_checked(i, i == eye_preset)
+		eye_items.append({"label": EYE_PRESETS[i], "id": M_EYES + i, "checked": i == eye_preset})
+
+	var remind_items: Array = []
 	for i in REMIND_CHOICES.size():
 		var label := "Off" if REMIND_CHOICES[i] == 0 else "Every %d min" % REMIND_CHOICES[i]
-		remind_menu.add_radio_check_item(label, M_REMIND + i)
-		remind_menu.set_item_checked(i, REMIND_CHOICES[i] == remind_min)
-	if SHOW_TEST_MENU:
-		for i in TEST_ACTIONS.size():
-			test_act_menu.add_item(TEST_ACTIONS[i][0], M_TEST_ACT + i)
-		for i in TEST_STATS.size():
-			test_stat_menu.add_item("Stats: " + TEST_STATS[i][0], M_TEST_STAT + i)
-		test_stat_menu.add_separator()
-		test_stat_menu.add_item("Show stats now (How are you?)", M_STATUS)
-		for i in TEST_ANGER.size():
-			test_anger_menu.add_item(TEST_ANGER[i], M_TEST_ANGER + i)
-	if state == "asleep":   # while he sleeps there are only two choices
-		menu.add_item("Wake up", M_SLEEP)
-		menu.add_item("How are you?", M_STATUS)
-		if SHOW_TEST_MENU:
-			menu.add_separator()
-			menu.add_submenu_node_item("Test: anger / hang / clicks", test_anger_menu)
-			menu.add_submenu_node_item("Test: stats", test_stat_menu)
-			menu.add_submenu_node_item("Test: other actions", test_act_menu)
-		_popup_main_menu()
-		return
-	for i in FEED_ITEMS.size():
-		feed_menu.add_item(FEED_ITEMS[i][0], M_FEEDS + i)
-	menu.add_submenu_node_item("Feed him", feed_menu)
-	menu.add_item("Pet me", M_PET)
-	menu.add_submenu_node_item("Play", play_menu)
-	menu.add_item("How are you?", M_STATUS)
-	menu.add_item("Wake up" if state == "asleep" else "Go to sleep", M_SLEEP)
-	menu.add_separator()
-	menu.add_submenu_node_item("Size", size_menu)
-	menu.add_submenu_node_item("Eyes", eye_menu)
-	menu.add_check_item("Quiet mode", M_QUIET)
-	menu.set_item_checked(menu.get_item_index(M_QUIET), quiet_mode)
-	if OS.get_name() == "Windows":
-		menu.add_check_item("Watch videos with me", M_WATCH)
-		menu.set_item_checked(menu.get_item_index(M_WATCH), watch_enabled)
-		menu.add_item("What do you see? (video check)", M_VIDEO_INFO)
-	menu.add_submenu_node_item("Reminders", remind_menu)
-	if pomo_phase == "off":
-		menu.add_item("Start pomodoro (25 min)", M_POMO)
-	else:
-		menu.add_item("Stop pomodoro (%d min left)" % int(ceil(pomo_left / 60.0)), M_POMO)
-	if SHOW_TEST_MENU:
-		menu.add_separator()
-		menu.add_submenu_node_item("Test: anger / hang / clicks", test_anger_menu)
-		menu.add_submenu_node_item("Test: stats", test_stat_menu)
-		menu.add_submenu_node_item("Test: other actions", test_act_menu)
-	menu.add_separator()
-	menu.add_item("Quit", M_QUIT)
-	_popup_main_menu()
+		remind_items.append({"label": label, "id": M_REMIND + i, "checked": REMIND_CHOICES[i] == remind_min})
 
-func _popup_main_menu() -> void:
-	menu.reset_size()
-	var msz := Vector2i(menu.get_contents_minimum_size())
+	var test_subs: Array = []
+	if SHOW_TEST_MENU:
+		var t_act: Array = []
+		for i in TEST_ACTIONS.size():
+			t_act.append({"label": TEST_ACTIONS[i][0], "id": M_TEST_ACT + i})
+		var t_stat: Array = []
+		for i in TEST_STATS.size():
+			t_stat.append({"label": "Stats: " + TEST_STATS[i][0], "id": M_TEST_STAT + i})
+		t_stat.append({"sep": true})
+		t_stat.append({"label": "Show stats now (How are you?)", "id": M_STATUS})
+		var t_anger: Array = []
+		for i in TEST_ANGER.size():
+			t_anger.append({"label": TEST_ANGER[i], "id": M_TEST_ANGER + i})
+		test_subs = [
+			{"sep": true},
+			{"label": "Test: anger / hang / clicks", "sub": {"title": "TEST: ANGER / HANG", "items": t_anger}},
+			{"label": "Test: stats", "sub": {"title": "TEST: STATS", "items": t_stat}},
+			{"label": "Test: other actions", "sub": {"title": "TEST: ACTIONS", "items": t_act}},
+		]
+
+	var main_items: Array = []
+	if state == "asleep":
+		main_items.append({"label": "Wake up", "id": M_SLEEP})
+		main_items.append({"label": "How are you?", "id": M_STATUS})
+		main_items.append_array(test_subs)
+	else:
+		var feed_items: Array = []
+		for i in FEED_ITEMS.size():
+			feed_items.append({"label": FEED_ITEMS[i][0], "id": M_FEEDS + i})
+		main_items.append({"label": "Feed him", "sub": {"title": "FEED HIM", "items": feed_items}})
+		main_items.append({"label": "Pet me", "id": M_PET})
+		main_items.append({"label": "Play", "sub": {"title": "PLAY", "items": play_items}})
+		main_items.append({"label": "How are you?", "id": M_STATUS})
+		main_items.append({"label": "Go to sleep", "id": M_SLEEP})
+		main_items.append({"sep": true})
+		main_items.append({"label": "Size", "sub": {"title": "SIZE", "items": size_items}})
+		main_items.append({"label": "Eyes", "sub": {"title": "EYES", "items": eye_items}})
+		main_items.append({"label": "Quiet mode", "id": M_QUIET, "checked": quiet_mode})
+		if OS.get_name() == "Windows":
+			main_items.append({"label": "Watch videos with me", "id": M_WATCH, "checked": watch_enabled})
+			main_items.append({"label": "What do you see? (video check)", "id": M_VIDEO_INFO})
+		main_items.append({"label": "Reminders", "sub": {"title": "REMINDERS", "items": remind_items}})
+		if pomo_phase == "off":
+			main_items.append({"label": "Start pomodoro (25 min)", "id": M_POMO})
+		else:
+			main_items.append({"label": "Stop pomodoro (%d min left)" % int(ceil(pomo_left / 60.0)), "id": M_POMO})
+		main_items.append_array(test_subs)
+		main_items.append({"sep": true})
+		main_items.append({"label": "Quit", "id": M_QUIT})
+
 	var area := screen_area()
-	var mpos := DisplayServer.mouse_get_position()
-	# Reserve room on the right for 2 levels of submenus so they never fold back over the main menu
-	var x := clampi(mpos.x, area.position.x + 12, maxi(area.position.x + 12, area.end.x - msz.x - 380))
-	var y := clampi(mpos.y, area.position.y + 12, maxi(area.position.y + 12, area.end.y - msz.y - 12))
-	menu.popup(Rect2i(Vector2i(x, y), Vector2i.ZERO))
+	var wp := get_window().position
+	var ws := get_window().size
+	var left_space := wp.x - area.position.x
+	var right_space := area.end.x - (wp.x + ws.x)
+	var throw_side := -1 if left_space > right_space else 1
+	if left_space >= 300 and right_space >= 300:
+		throw_side = -1 if randf() < 0.5 else 1
+
+	holo_menu.prepare_open(throw_side, wp, ws, area, {"title": "PET BAG", "items": main_items}, pet_size)
+
+	# Reach behind back and toss the bag out to the chosen side; handoff happens at t=0.40s
+	if state != "asleep" and anim and skeleton:
+		var clip_name := "bag_throw_left" if throw_side < 0 else "bag_throw_right"
+		if anim.has_animation(clip_name):
+			anim.clear_queue()
+			anim.play(clip_name, 0.08)
+			anim.queue(clip("idle"))
+			bag_throw_t = 0.0
+			bag_throw_side = throw_side
+			bag_hand_idx = skeleton.find_bone("hand_R" if throw_side < 0 else "hand_L")
+			return
+
+	holo_menu.launch_from(Vector2.ZERO)
 
 # TESTING: trigger anger, hanging, stats and every other action by hand
 func on_test_anger(i: int) -> void:
@@ -1724,7 +1755,7 @@ func on_test_anger(i: int) -> void:
 func on_menu(id: int) -> void:
 	if state in ["drag", "fall", "dizzy"]:
 		return
-	if wake_lock > 0.0 and (id in [M_FEED, M_PET, M_STATUS, M_SLEEP] or (id >= M_PLAY and id < M_PLAY + PLAY_ITEMS.size()) or (id >= M_SUIT and id < M_SUIT + IronSuitScript.SUIT_MODELS.size()) or (id >= M_FEEDS and id < M_FEEDS + FEED_ITEMS.size())):
+	if wake_lock > 0.0 and (id in [M_FEED, M_PET, M_STATUS, M_SLEEP, M_UNSUIT] or (id >= M_PLAY and id < M_PLAY + PLAY_ITEMS.size()) or (id >= M_SUIT and id < M_SUIT + IronSuitScript.SUIT_MODELS.size()) or (id >= M_FEEDS and id < M_FEEDS + FEED_ITEMS.size())):
 		return
 	if id >= M_TEST_ACT and id < M_TEST_ACT + TEST_ACTIONS.size():
 		run_action(TEST_ACTIONS[id - M_TEST_ACT][1])
@@ -1739,7 +1770,7 @@ func on_menu(id: int) -> void:
 		feed(FEED_ITEMS[id - M_FEEDS][1])
 	elif mad_mode != "" and id == M_PET:   # angry: pets only work after the tantrum
 		try_appease("pet")
-	elif mad_mode != "" and (id == M_STATUS or id == M_SLEEP or (id >= M_PLAY and id < M_PLAY + PLAY_ITEMS.size()) or (id >= M_SUIT and id < M_SUIT + IronSuitScript.SUIT_MODELS.size())):
+	elif mad_mode != "" and (id == M_STATUS or id == M_SLEEP or id == M_UNSUIT or (id >= M_PLAY and id < M_PLAY + PLAY_ITEMS.size()) or (id >= M_SUIT and id < M_SUIT + IronSuitScript.SUIT_MODELS.size())):
 		mad_refuse()
 	elif id >= M_PLAY and id < M_PLAY + PLAY_ITEMS.size():
 		run_action(PLAY_ITEMS[id - M_PLAY][1])
@@ -1760,6 +1791,9 @@ func on_menu(id: int) -> void:
 	else:
 		match id:
 			M_FEED: eat(true)
+			M_UNSUIT:
+				if suit:
+					suit.unsuit()
 			M_PET: run_action("pet")
 			M_STATUS: status()
 			M_SLEEP:
@@ -1855,6 +1889,8 @@ func _input(event: InputEvent) -> void:
 		test_key(event.keycode)
 
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
+		if wake_lock > 0.0:   # still waking up: don't interrupt bed animation
+			return
 		open_menu()
 		return
 
@@ -1965,7 +2001,7 @@ func _finish_click() -> void:
 	var area := screen_area()
 	if press_state == "asleep":
 		wake()
-	elif press_state == "pack":
+	elif press_state in ["pack", "spaceship"]:
 		return
 	elif press_hang != "":
 		hang(press_hang)
@@ -2015,6 +2051,20 @@ func _process(delta: float) -> void:
 	stroke = maxf(stroke - 250.0 * delta, 0.0)
 
 	tick_stats(delta)
+	if bag_throw_t >= 0.0:
+		bag_throw_t += delta
+		if bag_throw_t >= 0.16 and bag_throw_t < 0.40 and bag_in_hand and bag_hand_idx >= 0:
+			bag_in_hand.visible = true
+			bag_in_hand.global_position = skeleton.to_global(skeleton.get_bone_global_pose(bag_hand_idx).origin) + Vector3(float(bag_throw_side) * 0.08, -0.04, 0.0)
+			bag_in_hand.rotation = Vector3(0.25, PI + float(bag_throw_side) * 0.4, float(bag_throw_side) * -0.45)
+		elif bag_throw_t >= 0.40:
+			var handoff_px := Vector2.ZERO
+			if bag_in_hand and cam:
+				handoff_px = Vector2(get_window().position) + cam.unproject_position(bag_in_hand.global_position)
+			if bag_in_hand:
+				bag_in_hand.visible = false
+			bag_throw_t = -1.0
+			holo_menu.launch_from(handoff_px)
 	tick_timers(delta)
 	video_tick(delta)
 	watch_mouse(mouse, mouse_speed)
@@ -2133,7 +2183,12 @@ func _process(delta: float) -> void:
 		"suit_flight":
 			if suit:
 				suit.flight_tick(delta, low, high)
+		"spaceship":
+			if spaceship_kill:
+				spaceship_kill.tick(delta, low, high)
 		"busy":
+			if hp_dancing:
+				update_headphones()
 			if state_time >= busy_time:
 				go_free()
 		"dizzy":
@@ -2323,7 +2378,7 @@ func body_fx(delta: float) -> void:
 		"watch", "watcheat":   # turns his face to the video (left / right / up / down); only looks back at you when paused
 			# rear 3/4 view: his back (right or left side) is towards you and his whole head-screen faces the video
 			var aim := watch_aim()
-			var settle_in := clampf(state_time / 0.9, 0.0, 1.0)
+			var settle_in := 0.0 if watch_phase == "put_hp" else clampf(maxf(state_time - 1.25, 0.0) / 0.9, 0.0, 1.0)
 			var paused := watch_pause_asked
 			var talking := paused and bubble != null and bubble.visible
 			yaw = (float(watch_side) * 0.32 if paused else aim.x) * settle_in
@@ -2411,6 +2466,13 @@ func body_fx(delta: float) -> void:
 				pitch = p[1]
 				yaw = p[2]
 				lift = p[3]
+		"spaceship_look", "spaceship_combat", "spaceship_hero", "spaceship_beam":
+			if spaceship_kill:
+				var p: Array = spaceship_kill.body_fx_params(fx_mode, t)
+				rot = p[0]
+				pitch = p[1]
+				yaw = p[2]
+				lift = p[3]
 	if fx_mode == "" and state in ["free", "busy"] and bubble != null and bubble.visible:
 		pitch = -0.06
 		rot = 0.07
@@ -2425,10 +2487,10 @@ func body_fx(delta: float) -> void:
 	fx_yaw = lerp_angle(fx_yaw, yaw, blend)   # takes the short way round, so a side swap goes behind him, not through his front
 	fx_sx = lerpf(fx_sx, sx, blend)
 	fx_sy = lerpf(fx_sy, sy, blend)
-	var sub: Vector3 = suit.subpixel_offset() if (suit and state == "suit_flight") else Vector3.ZERO
+	var sub: Vector3 = suit.subpixel_offset() if (suit and state == "suit_flight") else (spaceship_kill.subpixel_offset() if (spaceship_kill and state == "spaceship") else Vector3.ZERO)
 	var rot_euler := Vector3(fx_pitch, fx_yaw, fx_rot)
 	var center_off := Vector3.ZERO
-	if state == "suit_flight":
+	if state == "suit_flight" or (state == "spaceship" and spaceship_kill and spaceship_kill.is_airborne()):
 		var c := Vector3(0.0, 1.15, 0.0)
 		center_off = c - Basis.from_euler(rot_euler) * c
 	pivot.position = PIVOT + center_off + Vector3(fx_x, fx_y, 0.0) + sub
@@ -2458,6 +2520,8 @@ func update_face(delta: float, mouse: Vector2i) -> void:
 		face.look = face.look.lerp(target_look, 0.12)
 	elif state == "pack" and pack_phase in ["pull", "type"]:
 		face.look = face.look.lerp(Vector2(0.0, 0.55), 0.15)
+	elif state == "spaceship" and spaceship_kill:
+		face.look = face.look.lerp(spaceship_kill.face_look(), 0.2)
 	elif state == "dizzy":  # eyes roll around
 		var ring := 0.55 if state_time < 2.4 else 0.0
 		face.look = face.look.lerp(Vector2(cos(state_time * 5.0), sin(state_time * 5.0)) * ring, 0.3)
@@ -2665,6 +2729,279 @@ func video_tick(delta: float) -> void:
 		video_centre = video_rect.get_center()
 		start_watch(side, false)
 
+func setup_headphones() -> void:
+	var path := "res://assets/models/headphones.blend"
+	if skeleton == null or not ResourceLoader.exists(path):
+		return
+	var idx := skeleton.find_bone("body")
+	if idx < 0:
+		return
+	var scene := (load(path) as PackedScene).instantiate()
+	var hp := scene.find_child("EMO_HP_Headphones", true, false) as Node3D
+	if hp == null:
+		scene.queue_free()
+		return
+	var attach := BoneAttachment3D.new()
+	skeleton.add_child(attach)
+	attach.bone_name = "body"
+	var mount := Node3D.new()
+	mount.transform = skeleton.get_bone_global_rest(idx).affine_inverse()
+	attach.add_child(mount)
+	hp.get_parent().remove_child(hp)
+	hp.owner = null
+	mount.add_child(hp)
+	scene.queue_free()
+	# Hide built-in sprout meshes and style headphones sleek grey
+	for s_name in ["EMO_HP_SproutLeaf", "EMO_HP_SproutLeaf_001", "EMO_HP_SproutStem"]:
+		var sn := hp.find_child(s_name, true, false) as Node3D
+		if sn:
+			sn.visible = false
+	var grey_shell := StandardMaterial3D.new()
+	grey_shell.albedo_color = Color(0.56, 0.58, 0.62)
+	grey_shell.metallic = 0.25
+	grey_shell.roughness = 0.32
+	var grey_dark := StandardMaterial3D.new()
+	grey_dark.albedo_color = Color(0.24, 0.25, 0.28)
+	grey_dark.roughness = 0.70
+	for m_name in ["EMO_HP_Cup_L", "EMO_HP_Cup_R", "EMO_HP_Headband", "EMO_HP_Stripe"]:
+		var m := hp.find_child(m_name, true, false) as MeshInstance3D
+		if m:
+			m.material_override = grey_shell
+	for m_name in ["EMO_HP_Cushion_L", "EMO_HP_Cushion_R", "EMO_HP_Pad_L", "EMO_HP_Pad_R", "EMO_HP_Joint_L", "EMO_HP_Joint_R"]:
+		var m := hp.find_child(m_name, true, false) as MeshInstance3D
+		if m:
+			m.material_override = grey_dark
+	hp_node = hp
+	hp_node.visible = false
+
+func update_headphones(keep_on := false) -> void:
+	if hp_node == null:
+		return
+	var t := state_time
+	var back_pos := Vector3(0.0, 0.55, -0.95)
+	var top_pos := Vector3(0.0, 2.08, -0.25)
+	var ear_pos := Vector3(0.0, 1.26, 0.02)
+	var hp_scale := Vector3(0.64, 0.56, 0.56)
+	if t < 0.20:
+		hp_node.visible = false
+	elif t < 1.25:
+		hp_node.visible = true
+		var u := smoothstep(0.20, 1.25, t)
+		var pop := smoothstep(0.20, 0.48, t)
+		if u < 0.52:
+			var k := smoothstep(0.0, 0.52, u)
+			hp_node.position = back_pos.lerp(top_pos, k)
+			hp_node.rotation = Vector3(lerpf(-0.70, -0.18, k), 0.0, 0.0)
+		else:
+			var k := smoothstep(0.52, 1.0, u)
+			hp_node.position = top_pos.lerp(ear_pos, k)
+			hp_node.rotation = Vector3(lerpf(-0.18, 0.0, k), 0.0, 0.0)
+		hp_node.scale = hp_scale * pop
+	elif keep_on or t < 6.00:
+		hp_node.visible = true
+		hp_node.position = ear_pos
+		hp_node.rotation = Vector3.ZERO
+		hp_node.scale = hp_scale if keep_on else hp_scale * (1.0 + sin(t * 14.0) * 0.022)
+	elif t < 7.25:
+		hp_node.visible = true
+		var u := smoothstep(6.00, 7.25, t)
+		var shrink := 1.0 - smoothstep(6.90, 7.25, t)
+		if u < 0.48:
+			var k := smoothstep(0.0, 0.48, u)
+			hp_node.position = ear_pos.lerp(top_pos, k)
+			hp_node.rotation = Vector3(lerpf(0.0, -0.18, k), 0.0, 0.0)
+		else:
+			var k := smoothstep(0.48, 1.0, u)
+			hp_node.position = top_pos.lerp(back_pos, k)
+			hp_node.rotation = Vector3(lerpf(-0.18, -0.70, k), 0.0, 0.0)
+		hp_node.scale = hp_scale * shrink
+	else:
+		hp_node.visible = false
+
+func make_bag_anims() -> void:
+	var lib := anim.get_animation_library("")
+	var base_idle: Animation = anim.get_animation(clip("idle"))
+	var rest_hl := Vector3(0.91, 0.57, 0.08)
+	var rest_hr := Vector3(-0.91, 0.57, 0.08)
+
+	# Smooth cubic reach-behind-back -> whip-forward -> follow-through -> rest
+	for cfg in [[-1, "bag_throw_left", "hand_R", rest_hr], [1, "bag_throw_right", "hand_L", rest_hl]]:
+		var s: float = float(cfg[0])
+		var anim_name: String = cfg[1]
+		var hand_bone: String = cfg[2]
+		var rest_hand: Vector3 = cfg[3]
+
+		var a: Animation = base_idle.duplicate(true)
+		a.loop_mode = Animation.LOOP_NONE
+		a.length = 0.86
+		_set_bone_keys(a, "root", Animation.TYPE_POSITION_3D, [
+			[0.0, Vector3.ZERO],
+			[0.20, Vector3(0.0, -0.04, 0.0)],
+			[0.40, Vector3(s * 0.04, 0.07, 0.0)],
+			[0.62, Vector3(0.0, -0.02, 0.0)],
+			[0.86, Vector3.ZERO],
+		])
+		_set_bone_keys(a, "body", Animation.TYPE_ROTATION_3D, [
+			[0.0, _lean(0.0)],
+			[0.14, _lean(0.04, s * 0.25)],
+			[0.26, _lean(0.07, s * 0.46)],
+			[0.42, _lean(-0.08, -s * 0.32)],
+			[0.62, _lean(0.02, -s * 0.10)],
+			[0.86, _lean(0.0)],
+		])
+		_set_bone_keys(a, "body", Animation.TYPE_SCALE_3D, [
+			[0.0, Vector3.ONE],
+			[0.24, Vector3(1.04, 0.94, 1.04)],
+			[0.42, Vector3(0.96, 1.07, 0.96)],
+			[0.66, Vector3.ONE],
+			[0.86, Vector3.ONE],
+		])
+		_set_bone_keys(a, hand_bone, Animation.TYPE_POSITION_3D, [
+			[0.0, rest_hand],
+			[0.12, Vector3(s * 1.02, 0.56, -0.20)],
+			[0.24, Vector3(s * 0.74, 0.58, -0.76)],
+			[0.36, Vector3(s * 1.18, 0.88, 0.10)],
+			[0.46, Vector3(s * 1.24, 1.04, 0.28)],
+			[0.62, Vector3(s * 1.08, 0.76, 0.18)],
+			[0.86, rest_hand],
+		])
+		for bone_name: String in ["root", "body", hand_bone]:
+			var p: String = "PetRig/Skeleton3D:" + bone_name
+			for ti in a.get_track_count():
+				if str(a.track_get_path(ti)) == p:
+					a.track_set_interpolation_type(ti, Animation.INTERPOLATION_CUBIC)
+		lib.add_animation(anim_name, a)
+
+
+func make_dance_anims() -> void:
+	var lib := anim.get_animation_library("")
+	var base_idle: Animation = anim.get_animation(clip("idle"))
+	var rest_hl := Vector3(0.91, 0.57, 0.08)
+	var rest_hr := Vector3(-0.91, 0.57, 0.08)
+	var rest_fl := Vector3(0.32, 0.14, 0.08)
+	var rest_fr := Vector3(-0.32, 0.14, 0.08)
+
+	# 3 varied dance moves sharing the smooth headphone grab (0..1.25s) and put-away (6.0..7.4s),
+	# with hands kept wide/forward/low so they never overlap the earcups.
+	var routines := [
+		# 0: Groovy Bounce & Side-Step
+		{
+			"root": [
+				[0.0, Vector3.ZERO], [1.25, Vector3.ZERO],
+				[1.65, Vector3(0.0, 0.09, 0.0)], [2.05, Vector3.ZERO], [2.45, Vector3(0.0, 0.09, 0.0)], [2.85, Vector3.ZERO],
+				[3.25, Vector3(0.0, 0.11, 0.0)], [3.65, Vector3.ZERO], [4.05, Vector3(0.0, 0.11, 0.0)], [4.45, Vector3.ZERO],
+				[4.85, Vector3(0.0, 0.16, 0.0)], [5.25, Vector3.ZERO], [5.65, Vector3(0.0, 0.16, 0.0)], [6.00, Vector3.ZERO], [7.4, Vector3.ZERO],
+			],
+			"body": [
+				[0.0, _lean(0.0)], [0.40, _lean(0.12, 0.15)], [0.80, _lean(-0.06, 0.0)], [1.25, _lean(0.0)],
+				[1.70, _lean(0.06, -0.22)], [2.25, _lean(0.06, 0.22)], [2.80, _lean(0.06, -0.22)], [3.35, _lean(0.06, 0.22)],
+				[3.90, _lean(-0.08, -0.18)], [4.45, _lean(-0.08, 0.18)], [5.00, _lean(0.08, -0.16)], [5.55, _lean(0.08, 0.16)],
+				[6.00, _lean(0.0)], [6.55, _lean(-0.05, 0.0)], [7.05, _lean(0.12, -0.15)], [7.4, _lean(0.0)],
+			],
+			"hand_L": [
+				[0.0, rest_hl], [0.40, Vector3(0.76, 0.55, -0.78)], [0.80, Vector3(0.86, 1.66, -0.14)], [1.25, Vector3(1.06, 0.72, 0.22)],
+				[1.70, Vector3(1.12, 0.92, 0.34)], [2.25, Vector3(1.02, 0.48, 0.18)], [2.80, Vector3(1.12, 0.92, 0.34)], [3.35, Vector3(1.02, 0.48, 0.18)],
+				[3.90, Vector3(1.10, 0.85, 0.42)], [4.45, Vector3(1.04, 0.55, 0.26)], [5.00, Vector3(1.12, 0.95, 0.36)], [5.55, Vector3(1.02, 0.52, 0.20)],
+				[6.00, Vector3(1.06, 0.72, 0.22)], [6.55, Vector3(0.86, 1.66, -0.14)], [7.05, Vector3(0.76, 0.55, -0.78)], [7.4, rest_hl],
+			],
+			"hand_R": [
+				[0.0, rest_hr], [0.40, Vector3(-0.76, 0.55, -0.78)], [0.80, Vector3(-0.86, 1.66, -0.14)], [1.25, Vector3(-1.06, 0.72, 0.22)],
+				[1.70, Vector3(-1.02, 0.48, 0.18)], [2.25, Vector3(-1.12, 0.92, 0.34)], [2.80, Vector3(-1.02, 0.48, 0.18)], [3.35, Vector3(-1.12, 0.92, 0.34)],
+				[3.90, Vector3(-1.04, 0.55, 0.26)], [4.45, Vector3(-1.10, 0.85, 0.42)], [5.00, Vector3(-1.02, 0.52, 0.20)], [5.55, Vector3(-1.12, 0.95, 0.36)],
+				[6.00, Vector3(-1.06, 0.72, 0.22)], [6.55, Vector3(-0.86, 1.66, -0.14)], [7.05, Vector3(-0.76, 0.55, -0.78)], [7.4, rest_hr],
+			],
+			"foot_L": [[0.0, rest_fl], [1.70, Vector3(0.36, 0.26, 0.18)], [2.25, rest_fl], [3.90, Vector3(0.36, 0.26, 0.18)], [4.45, rest_fl], [7.4, rest_fl]],
+			"foot_R": [[0.0, rest_fr], [2.25, Vector3(-0.36, 0.26, 0.18)], [2.80, rest_fr], [4.45, Vector3(-0.36, 0.26, 0.18)], [5.00, rest_fr], [7.4, rest_fr]],
+		},
+		# 1: Cute Paw Clap & Shimmy
+		{
+			"root": [
+				[0.0, Vector3.ZERO], [1.25, Vector3.ZERO],
+				[1.60, Vector3(0.0, 0.08, 0.0)], [2.00, Vector3.ZERO], [2.40, Vector3(0.0, 0.08, 0.0)], [2.80, Vector3.ZERO],
+				[3.40, Vector3(0.0, 0.20, 0.0)], [3.85, Vector3.ZERO], [4.45, Vector3(0.0, 0.20, 0.0)], [4.90, Vector3.ZERO],
+				[5.45, Vector3(0.0, 0.10, 0.0)], [6.00, Vector3.ZERO], [7.4, Vector3.ZERO],
+			],
+			"body": [
+				[0.0, _lean(0.0)], [0.40, _lean(0.12, 0.15)], [0.80, _lean(-0.06, 0.0)], [1.25, _lean(0.0)],
+				[1.70, _lean(0.10, -0.10)], [2.20, _lean(0.10, 0.10)], [2.70, _lean(0.10, -0.10)],
+				[3.40, _lean(-0.08, 0.18)], [4.00, _lean(-0.08, -0.18)], [4.60, _lean(-0.08, 0.18)], [5.30, _lean(0.06, 0.0)],
+				[6.00, _lean(0.0)], [6.55, _lean(-0.05, 0.0)], [7.05, _lean(0.12, -0.15)], [7.4, _lean(0.0)],
+			],
+			"hand_L": [
+				[0.0, rest_hl], [0.40, Vector3(0.76, 0.55, -0.78)], [0.80, Vector3(0.86, 1.66, -0.14)], [1.25, Vector3(0.88, 0.65, 0.42)],
+				[1.65, Vector3(0.32, 0.68, 0.68)], [2.00, Vector3(0.85, 0.66, 0.45)], [2.35, Vector3(0.32, 0.68, 0.68)], [2.75, Vector3(0.85, 0.66, 0.45)],
+				[3.40, Vector3(1.06, 0.90, 0.36)], [4.00, Vector3(0.98, 0.52, 0.44)], [4.60, Vector3(1.06, 0.90, 0.36)], [5.30, Vector3(0.34, 0.70, 0.68)],
+				[6.00, Vector3(0.88, 0.65, 0.42)], [6.55, Vector3(0.86, 1.66, -0.14)], [7.05, Vector3(0.76, 0.55, -0.78)], [7.4, rest_hl],
+			],
+			"hand_R": [
+				[0.0, rest_hr], [0.40, Vector3(-0.76, 0.55, -0.78)], [0.80, Vector3(-0.86, 1.66, -0.14)], [1.25, Vector3(-0.88, 0.65, 0.42)],
+				[1.65, Vector3(-0.32, 0.68, 0.68)], [2.00, Vector3(-0.85, 0.66, 0.45)], [2.35, Vector3(-0.32, 0.68, 0.68)], [2.75, Vector3(-0.85, 0.66, 0.45)],
+				[3.40, Vector3(-0.98, 0.52, 0.44)], [4.00, Vector3(-1.06, 0.90, 0.36)], [4.60, Vector3(-0.98, 0.52, 0.44)], [5.30, Vector3(-0.34, 0.70, 0.68)],
+				[6.00, Vector3(-0.88, 0.65, 0.42)], [6.55, Vector3(-0.86, 1.66, -0.14)], [7.05, Vector3(-0.76, 0.55, -0.78)], [7.4, rest_hr],
+			],
+			"foot_L": [[0.0, rest_fl], [3.40, Vector3(0.36, 0.30, 0.16)], [3.85, rest_fl], [4.45, Vector3(0.36, 0.30, 0.16)], [4.90, rest_fl], [7.4, rest_fl]],
+			"foot_R": [[0.0, rest_fr], [3.40, Vector3(-0.36, 0.30, 0.16)], [3.85, rest_fr], [4.45, Vector3(-0.36, 0.30, 0.16)], [4.90, rest_fr], [7.4, rest_fr]],
+		},
+		# 2: Wide Disco Cheer & Twist
+		{
+			"root": [
+				[0.0, Vector3.ZERO], [1.25, Vector3.ZERO],
+				[1.75, Vector3(0.0, 0.14, 0.0)], [2.25, Vector3.ZERO], [2.75, Vector3(0.0, 0.14, 0.0)], [3.25, Vector3.ZERO],
+				[3.85, Vector3(0.0, 0.22, 0.0)], [4.35, Vector3.ZERO], [4.95, Vector3(0.0, 0.22, 0.0)], [5.50, Vector3.ZERO],
+				[6.00, Vector3.ZERO], [7.4, Vector3.ZERO],
+			],
+			"body": [
+				[0.0, _lean(0.0)], [0.40, _lean(0.12, 0.15)], [0.80, _lean(-0.06, 0.0)], [1.25, _lean(0.0)],
+				[1.75, _lean(-0.06, 0.26)], [2.50, _lean(0.06, -0.26)], [3.25, _lean(-0.06, 0.26)],
+				[4.00, _lean(-0.10, -0.22)], [4.75, _lean(-0.10, 0.22)], [5.45, _lean(0.04, 0.0)],
+				[6.00, _lean(0.0)], [6.55, _lean(-0.05, 0.0)], [7.05, _lean(0.12, -0.15)], [7.4, _lean(0.0)],
+			],
+			"hand_L": [
+				[0.0, rest_hl], [0.40, Vector3(0.76, 0.55, -0.78)], [0.80, Vector3(0.86, 1.66, -0.14)], [1.25, Vector3(1.12, 0.85, 0.24)],
+				[1.75, Vector3(1.18, 1.38, 0.28)], [2.50, Vector3(1.06, 0.52, 0.20)], [3.25, Vector3(1.18, 1.38, 0.28)],
+				[4.00, Vector3(1.16, 1.44, 0.30)], [4.75, Vector3(1.08, 0.62, 0.24)], [5.45, Vector3(1.16, 1.36, 0.28)],
+				[6.00, Vector3(1.12, 0.85, 0.24)], [6.55, Vector3(0.86, 1.66, -0.14)], [7.05, Vector3(0.76, 0.55, -0.78)], [7.4, rest_hl],
+			],
+			"hand_R": [
+				[0.0, rest_hr], [0.40, Vector3(-0.76, 0.55, -0.78)], [0.80, Vector3(-0.86, 1.66, -0.14)], [1.25, Vector3(-1.12, 0.85, 0.24)],
+				[1.75, Vector3(-1.06, 0.52, 0.20)], [2.50, Vector3(-1.18, 1.38, 0.28)], [3.25, Vector3(-1.06, 0.52, 0.20)],
+				[4.00, Vector3(-1.08, 0.62, 0.24)], [4.75, Vector3(-1.16, 1.44, 0.30)], [5.45, Vector3(-1.16, 1.36, 0.28)],
+				[6.00, Vector3(-1.12, 0.85, 0.24)], [6.55, Vector3(-0.86, 1.66, -0.14)], [7.05, Vector3(-0.76, 0.55, -0.78)], [7.4, rest_hr],
+			],
+			"foot_L": [[0.0, rest_fl], [1.75, Vector3(0.38, 0.28, 0.16)], [2.25, rest_fl], [3.85, Vector3(0.38, 0.30, 0.16)], [4.35, rest_fl], [7.4, rest_fl]],
+			"foot_R": [[0.0, rest_fr], [2.75, Vector3(-0.38, 0.28, 0.16)], [3.25, rest_fr], [4.95, Vector3(-0.38, 0.30, 0.16)], [5.50, rest_fr], [7.4, rest_fr]],
+		},
+	]
+
+	for ri in routines.size():
+		var r: Dictionary = routines[ri]
+		var a: Animation = base_idle.duplicate(true)
+		a.loop_mode = Animation.LOOP_NONE
+		a.length = 7.4
+		for bone_name in r:
+			var ttype := Animation.TYPE_ROTATION_3D if bone_name == "body" else Animation.TYPE_POSITION_3D
+			_set_bone_keys(a, bone_name, ttype, r[bone_name])
+		for i in a.get_track_count():
+			a.track_set_interpolation_type(i, Animation.INTERPOLATION_CUBIC)
+		lib.add_animation("hp_dance_%d" % ri, a)
+
+	# Standalone 1.25s put-headphones-on intro used before sitting down to watch a video
+	var put_hp: Animation = base_idle.duplicate(true)
+	put_hp.loop_mode = Animation.LOOP_NONE
+	put_hp.length = 1.25
+	_set_bone_keys(put_hp, "body", Animation.TYPE_ROTATION_3D, [
+		[0.0, _lean(0.0)], [0.40, _lean(0.12, 0.15)], [0.80, _lean(-0.06, 0.0)], [1.25, _lean(0.0)],
+	])
+	_set_bone_keys(put_hp, "hand_L", Animation.TYPE_POSITION_3D, [
+		[0.0, rest_hl], [0.40, Vector3(0.76, 0.55, -0.78)], [0.80, Vector3(0.86, 1.66, -0.14)], [1.25, rest_hl],
+	])
+	_set_bone_keys(put_hp, "hand_R", Animation.TYPE_POSITION_3D, [
+		[0.0, rest_hr], [0.40, Vector3(-0.76, 0.55, -0.78)], [0.80, Vector3(-0.86, 1.66, -0.14)], [1.25, rest_hr],
+	])
+	for i in put_hp.get_track_count():
+		put_hp.track_set_interpolation_type(i, Animation.INTERPOLATION_CUBIC)
+	lib.add_animation("watch_put_hp", put_hp)
+
 func make_watch_eat_anims() -> void:
 	var lib := anim.get_animation_library("")
 	var src: Animation = anim.get_animation(clip("eat"))
@@ -2757,7 +3094,7 @@ func start_watch(side: int, manual := false) -> void:
 	set_state("watch")
 	watch_side = side
 	watch_manual = manual
-	watch_phase = "watch"
+	watch_phase = "put_hp"
 	watch_t = 0.0
 	watch_wait = 2.6   # first handful of popcorn after a moment
 	watch_pause_asked = false
@@ -2767,12 +3104,11 @@ func start_watch(side: int, manual := false) -> void:
 	neglect = 0.0
 	if manual:   # demo from the menu: pretend the video is up and to one side
 		video_centre = Vector2(get_window().position + get_window().size / 2) + Vector2(side * 600.0, -300.0)
-	play(watch_idle_clip())
+	play("watch_put_hp" if anim.has_animation("watch_put_hp") else watch_idle_clip())
 	face.set_mood("star")
 	say(WATCH_INTRO[randi() % WATCH_INTRO.size()])
 	cues = [[2.2, "neutral", ""]]
 	fx("watch")
-	props.start_popcorn(side, watch_sit)
 
 # continues watching with popcorn in a new spot after being gently moved (keeps standing/sitting stance)
 func _resume_watch(side: int) -> void:
@@ -2815,6 +3151,15 @@ func watch_look() -> Vector2:
 func watch_tick(delta: float) -> void:
 	neglect = 0.0
 	watch_t += delta
+	update_headphones(true)
+	if watch_phase == "put_hp":
+		if watch_t >= 1.25:
+			watch_phase = "watch"
+			watch_t = 0.0
+			anim.clear_queue()
+			anim.play(clip(watch_idle_clip()), 0.25)
+			props.start_popcorn(watch_side, watch_sit)
+		return
 	watch_switch_t -= delta
 	watch_chew_cd -= delta
 	if watch_manual:

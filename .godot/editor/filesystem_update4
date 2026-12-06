@@ -1,8 +1,0 @@
-res://scripts/props.gd
-res://scripts/spaceship_kill.gd
-res://scripts/pet.gd
-res://scripts/iron_suit.gd
-res://assets/models/spaceship_Bake_Normal.png
-res://assets/models/spaceship_Bake_Albedo.png
-res://assets/models/spaceship_Hull_ORM.png
-res://scripts/holo_menu.gd

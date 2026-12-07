@@ -92,7 +92,7 @@ const WATCH_PAUSE := ["paused?", "didnt like it?", "hey i was having fun", "umm?
 const WATCH_PAUSE_DELAY := 2.0   # seconds of silence before asking if the video paused (avoids reel-reload flicker)
 const WATCH_END := ["that was fun!", "the end! that was good!", "what a show!", "great movie!"]
 const SHOW_TEST_MENU := true   # TESTING: shows "Testing" in the right-click menu. Set to false (or delete) for production
-const AIR_STATES := ["hop", "walk", "pounce", "chase", "peek", "ball", "suit_flight", "spaceship"]  # states where the window may be off the floor
+const AIR_STATES := ["hop", "walk", "pounce", "chase", "peek", "ball", "suit_flight", "spaceship", "volleyball", "basketball"]  # states where the window may be off the floor
 
 # things it does by itself when left alone: [name, how often]
 const RARE_EVENTS := ["chase", "ball", "bubbles", "rain", "snow", "peek", "pounce", "suit"]
@@ -108,7 +108,7 @@ const PLAY_ITEMS := [
 	["Dance", "dance"], ["Wink", "wink"], ["Wave", "wave"], ["Butterfly", "chase"],
 	["Tickle", "tickle"], ["Sneeze", "sneeze"], ["Ball", "ball"], ["Bubbles", "bubbles"],
 	["Rain", "rain"], ["Snow", "snow"], ["Walk around", "walk"], ["Popcorn movie", "watch_demo"],
-	["spaceshipkill", "spaceshipkill"],
+	["spaceshipkill", "spaceshipkill"], ["Volleyball", "volleyball"], ["Basketball", "basketball"],
 ]
 # ---- TESTING menu entries (remove together with SHOW_TEST_MENU for production)
 const TEST_ACTIONS := [
@@ -154,6 +154,8 @@ const PropsScript := preload("res://scripts/props.gd")
 const VideoWatcherScript := preload("res://scripts/video_watcher.gd")
 const IronSuitScript := preload("res://scripts/iron_suit.gd")
 const SpaceshipKillScript := preload("res://scripts/spaceship_kill.gd")
+const VolleyballScript := preload("res://scripts/volleyball.gd")
+const BasketballScript := preload("res://scripts/basketball.gd")
 const PackerScript := preload("res://scripts/file_packer.gd")
 const HoloMenuScript := preload("res://scripts/holo_menu.gd")
 
@@ -165,6 +167,8 @@ var props
 var watcher
 var suit
 var spaceship_kill
+var volleyball
+var basketball
 var packer
 var pack_files := PackedStringArray()
 var pack_phase := ""   # eat, choose, pull, type, putaway
@@ -395,11 +399,17 @@ func _ready() -> void:
 	add_child(suit)
 	spaceship_kill = SpaceshipKillScript.new()
 	add_child(spaceship_kill)
+	volleyball = VolleyballScript.new()
+	add_child(volleyball)
+	basketball = BasketballScript.new()
+	add_child(basketball)
 	if skeleton:
 		snack_bone = skeleton.find_bone("snack")
 		hand_r_bone = skeleton.find_bone("hand_R")
 		suit.setup(self)
 		spaceship_kill.setup(self)
+		volleyball.setup(self)
+		basketball.setup(self)
 		setup_headphones()
 	var bag_packed := load("res://assets/models/bag.glb") as PackedScene
 	if bag_packed:
@@ -427,6 +437,8 @@ func _ready() -> void:
 	make_dance_anims()
 	suit.make_anims(anim, clip("idle"))
 	spaceship_kill.make_anims(anim, clip("idle"))
+	volleyball.make_anims(anim, clip("idle"))
+	basketball.make_anims(anim, clip("idle"))
 
 	make_bubble()
 	butterfly = load("res://scripts/butterfly.gd").new()
@@ -632,6 +644,10 @@ func set_state(new_state: String) -> void:
 		suit.on_state_interrupted(new_state)
 	if state == "spaceship" and new_state != "spaceship" and spaceship_kill:
 		spaceship_kill.stop(suit != null and suit.phase == "hold")
+	if state == "volleyball" and new_state != "volleyball" and volleyball:
+		volleyball.stop()
+	if state == "basketball" and new_state != "basketball" and basketball:
+		basketball.stop()
 	state = new_state
 	if new_state != "mad":
 		mad_mode = ""
@@ -769,6 +785,16 @@ func run_action(action: String) -> void:
 		"spaceshipkill":
 			if spaceship_kill:
 				spaceship_kill.start()
+		"volleyball":
+			if state == "volleyball":
+				go_free()
+			elif volleyball:
+				volleyball.start()
+		"basketball":
+			if state == "basketball":
+				go_free()
+			elif basketball:
+				basketball.start()
 		"pet":
 			pet_rest = 0.0
 			pet()
@@ -1627,7 +1653,7 @@ func _sulk_lock() -> bool:
 	return true
 
 func poke() -> void:
-	if wake_lock > 0.0:   # still waking up: clicks do nothing
+	if wake_lock > 0.0 or state in ["volleyball", "basketball"]:   # still waking up or in a minigame: clicks do nothing
 		return
 	pokes += 1
 	poke_decay = 5.0
@@ -1710,7 +1736,12 @@ func open_menu() -> void:
 
 	var play_items: Array = []
 	for i in PLAY_ITEMS.size():
-		play_items.append({"label": PLAY_ITEMS[i][0], "id": M_PLAY + i})
+		var item_label: String = PLAY_ITEMS[i][0]
+		if PLAY_ITEMS[i][1] == "volleyball" and state == "volleyball":
+			item_label = "Stop volleyball"
+		elif PLAY_ITEMS[i][1] == "basketball" and state == "basketball":
+			item_label = "Stop basketball"
+		play_items.append({"label": item_label, "id": M_PLAY + i})
 	var suit_items: Array = []
 	for i in IronSuitScript.SUIT_MODELS.size():
 		suit_items.append({
@@ -1960,7 +1991,14 @@ func hour_event(h: int) -> void:
 
 # ------------------------------------------------------------ mouse and keys
 func _input(event: InputEvent) -> void:
-	if event.is_action_pressed("ui_cancel"):  # Esc closes the pet
+	if event.is_action_pressed("ui_cancel"):  # Esc exits minigame first, otherwise closes the pet
+		if state in ["volleyball", "basketball"]:
+			get_viewport().set_input_as_handled()
+			sleep_after = false
+			tired_nap = false
+			follow = ""
+			go_free()
+			return
 		save_settings()
 		get_tree().quit()
 
@@ -1973,13 +2011,25 @@ func _input(event: InputEvent) -> void:
 		test_key(event.keycode)
 
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
+		if state == "volleyball" and volleyball:
+			volleyball._handle_right_action()
+			return
+		if state == "basketball" and basketball:
+			basketball._handle_pet_input(event)
+			return
 		if wake_lock > 0.0:   # still waking up: don't interrupt bed animation
 			return
 		open_menu()
 		return
 
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if state == "basketball" and basketball:
+			basketball._handle_pet_input(event)
+			return
 		if event.pressed:
+			if state == "volleyball" and volleyball:
+				volleyball._trigger_hit("hard")
+				return
 			if state == "pack" and packer and packer.ui_holder.visible and packer.ui_holder.get_global_rect().has_point(event.position):
 				return
 			# a click on a bubble pops it instead of grabbing the pet
@@ -2276,6 +2326,12 @@ func _process(delta: float) -> void:
 		"spaceship":
 			if spaceship_kill:
 				spaceship_kill.tick(delta, low, high)
+		"volleyball":
+			if volleyball:
+				volleyball.tick(delta, low, high)
+		"basketball":
+			if basketball:
+				basketball.tick(delta, low, high)
 		"busy":
 			if hp_dancing:
 				update_headphones()
@@ -2563,6 +2619,20 @@ func body_fx(delta: float) -> void:
 				pitch = p[1]
 				yaw = p[2]
 				lift = p[3]
+		"volleyball":
+			if volleyball:
+				var p: Array = volleyball.body_fx_params()
+				rot = p[0]
+				pitch = p[1]
+				yaw = p[2]
+				lift = p[3]
+		"basketball":
+			if basketball:
+				var p: Array = basketball.body_fx_params()
+				rot = p[0]
+				pitch = p[1]
+				yaw = p[2]
+				lift = p[3]
 	if fx_mode == "" and state in ["free", "busy"] and bubble != null and bubble.visible:
 		pitch = -0.06
 		rot = 0.07
@@ -2612,6 +2682,10 @@ func update_face(delta: float, mouse: Vector2i) -> void:
 		face.look = face.look.lerp(Vector2(0.0, 0.55), 0.15)
 	elif state == "spaceship" and spaceship_kill:
 		face.look = face.look.lerp(spaceship_kill.face_look(), 0.2)
+	elif state == "volleyball" and volleyball:
+		face.look = face.look.lerp(volleyball.face_look(), 0.35)
+	elif state == "basketball" and basketball:
+		face.look = face.look.lerp(basketball.face_look(), 0.35)
 	elif state == "dizzy":  # eyes roll around
 		var ring := 0.55 if state_time < 2.4 else 0.0
 		face.look = face.look.lerp(Vector2(cos(state_time * 5.0), sin(state_time * 5.0)) * ring, 0.3)
